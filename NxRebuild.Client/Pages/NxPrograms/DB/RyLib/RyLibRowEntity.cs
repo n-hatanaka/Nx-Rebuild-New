@@ -144,7 +144,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB.RyLib {
             }
         }
 
-        public override async Task<object?> SendData() {
+        public override async Task<object?> SendDataAsync() {
             return $@"
                             src.""sort_no"",
                             src.""Z_code"",

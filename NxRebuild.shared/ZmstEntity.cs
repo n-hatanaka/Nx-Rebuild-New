@@ -231,7 +231,7 @@ namespace NxRebuild.shared {
         // ---------------------------------------------------------
         // 料理明細行(RyLibRowEntity)へドロップされた際にデータを渡す
         // ---------------------------------------------------------
-        public override async Task<object?> SendData() {
+        public override async Task<object?> SendDataAsync() {
             return $@"
                             src.""sort_no"",
                             src.""Z_code"",

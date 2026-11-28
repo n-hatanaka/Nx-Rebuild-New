@@ -1106,7 +1106,7 @@ namespace NxRebuild.shared {
                 // 送信データ取得
                 // =====================================
 
-                var sendData = sourceObj.SendData();
+                var sendData = await sourceObj.SendDataAsync();
 
                 // =====================================
                 // 受信処理

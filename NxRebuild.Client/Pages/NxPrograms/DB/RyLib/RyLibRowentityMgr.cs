@@ -32,7 +32,8 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB.RyLib {
 
         protected override bool CanReceive(IBaseDataObj<int> sourceObj) {
             if (sourceObj.DataType == NxDataType.RyouriRow
-                || sourceObj.DataType == NxDataType.Zairyou)
+                || sourceObj.DataType == NxDataType.Zairyou
+                || sourceObj.DataType == NxDataType.Catalog)
                 return true;
             else
                 return false;

@@ -942,7 +942,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
         //クライアントローカル内でデータのコピーを行う。
         //コピーするデータを作成する。
         //同期前の場合は先ず同期を行う
-        public virtual async Task<object?> SendData() {
+        public virtual async Task<object?> SendDataAsync() {
             try {
                 if (DataType == NxDataType.Catalog) {
                     var url = $"{ApiRoute}/sync/{DateTime.MinValue:O}?ids={DataID}";
@@ -973,7 +973,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
 
                 }
 
-                return await _dataObj.SendData();
+                return await _dataObj.SendDataAsync();
             } catch {
                 return null;
             }
