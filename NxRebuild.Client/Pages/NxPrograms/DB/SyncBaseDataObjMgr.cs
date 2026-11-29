@@ -1,5 +1,5 @@
 using Dapper;
-using NxBreed.Client.Pages.Auth;
+using NxRebuild.Client.Pages.Auth;
 using NxRebuild.shared;
 using System.Data;
 using System.Net;

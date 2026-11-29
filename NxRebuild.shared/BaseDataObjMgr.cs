@@ -568,6 +568,7 @@ namespace NxRebuild.shared {
             _w_tblName = meta.WorkPriTable;
             _w_detailTblList = meta.WorkDtlTblList;
             DataType = meta.DataType;
+            RootName = meta.RootName;
             _updateAtCol = meta.UpdateAtCol;
             _lockedByCol = meta.LockedByCol;
             _lockedAtCol = meta.LockedAtCol;

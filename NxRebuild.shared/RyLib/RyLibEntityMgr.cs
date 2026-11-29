@@ -14,8 +14,7 @@ namespace NxRebuild.shared {
         
         public RyLibEntityMgr(IDbConnection db, Guid tenantCode, Guid currUserID) 
             : base(db, tenantCode, currUserID) {
-            RootName = "料理ライブラリ";
-            DataType = NxDataType.Ryouri;
+
         }
 
         // マネージャー側での UUIDv7 採番実装
