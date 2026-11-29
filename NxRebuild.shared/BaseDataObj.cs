@@ -1,21 +1,8 @@
 using Dapper;
-using Microsoft.AspNetCore.Components.Authorization;
-using Microsoft.Data.Sqlite;
-using Npgsql;
-using NxRebuild.shared;
-using System;
-using System.Collections.Generic;
-using System.ComponentModel.DataAnnotations;
+
 using System.Data;
-using System.Data.Common;
-using System.Diagnostics;
-using System.Net.Http.Json; // GetFromJsonAsync用
-using System.Net.Sockets;
-using System.Runtime.CompilerServices;
-using System.Text;
+
 using System.Text.Json;
-using System.Transactions;
-using System.Xml.Linq;
 
 namespace NxRebuild.shared {
     public enum NxLocationKind {

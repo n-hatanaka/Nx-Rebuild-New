@@ -1,16 +1,9 @@
 using Dapper;
-using Microsoft.AspNetCore.Components.Authorization;
-using Microsoft.Data.Sqlite;
-using Npgsql;
-using NxRebuild.Client.Pages.Auth;
-using NxRebuild.Client.Pages.NxPrograms.MDI.Tree_List_View;
-using NxRebuild.Client.Services;
+using NxBreed.Client.Pages.Auth;
 using NxRebuild.shared;
 using System.Data;
 using System.Net;
 using System.Net.Http.Json;
-using System.Text.Json;
-using static MudBlazor.CategoryTypes;
 
 namespace NxRebuild.Client.Pages.NxPrograms.DB {
     // 分割同期処理の結果

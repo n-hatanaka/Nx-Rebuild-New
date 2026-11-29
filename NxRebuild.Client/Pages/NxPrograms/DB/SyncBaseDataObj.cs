@@ -1,17 +1,9 @@
 using Dapper;
-using Microsoft.AspNetCore.Components.Authorization;
-using NxRebuild.Client.Pages.Auth;
-using NxRebuild.Client.Pages.NxPrograms.MDI.Tree_List_View;
+using NxBreed.Client.Pages.Auth;
 using NxRebuild.shared;
-using NxRebuild.Client.Pages;
-using System;
-using System.Collections;
-using System.Collections.Generic;
 using System.Data;
 using System.Net;
 using System.Net.Http.Json;
-using System.Text;
-using System.Text.Json;
 
 namespace NxRebuild.Client.Pages.NxPrograms.DB {
 
