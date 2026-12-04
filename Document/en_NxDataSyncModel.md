@@ -1,112 +1,103 @@
-## **Nx Data Synchronization Model (CRUD Processing Line Architecture)**
+# Nexus Data Sync Model (CRUD Pipeline Structure) Overview
 
-Nx manages data using a three‑layer architecture:
+Nexus data management is designed around three structures:  
+**"Base" (Canonical & Entity Database CRUD Line)**, **"Sync" (Sync CRUD Line)**, and **"Controller" (Line Connection Point)**.
 
-**Base (Primary CRUD Line)**
-
-**Sync (Client‑side Synchronization CRUD Line)**
-
-**Controller (CRUD Line Connection Point)**
-
-This structure ensures consistent data between client and server and enables safe bidirectional synchronization.
+This structure maintains data consistency between client and server while safely enabling bidirectional synchronization.
 
 ---
 
-## **1. BaseDataObj (Primary CRUD Line)**
+## 1. BaseDataObj (Canonical and Entity Database CRUD Line)
 
-BaseDataObj represents
+`BaseDataObj` represents **the actual entity data on the server and the actual client-side database entity**, serving as the canonical source for CRUD operations.
 
-**the actual data stored on the server and the actual data stored in the client‑side in‑memory database**,
-
-and serves as the primary source for all CRUD operations.
-
-- Holds server‑side database records
-- Holds client‑side in‑memory database records
-- Converts between JSON and table formats (TblToJson / JsonToTbl)
-- Handles locking, updating, saving, and other primary CRUD operations
+- Holds server database records
+- Also holds client-side database records
+- JSON conversion (`TblToJson` / `JsonToTbl`)
+- Canonical CRUD operations such as locking, updating, and saving
 - Implements `IBaseDataObj`
 
-BaseDataObj is the **core of the primary CRUD line** on both server and client.
+`BaseDataObj` is **the center of the "Canonical CRUD Line" on both the server and the client**.
 
 ---
 
-## **2. SyncBaseDataObj (Synchronization CRUD Line)**n
+## 2. SyncBaseDataObj (Sync CRUD Line)
 
-SyncBaseDataObj is a **wrapper** around BaseDataObj and handles client‑side CRUD operations and server synchronization.
+`SyncBaseDataObj` is a **wrapper** encapsulating `BaseDataObj`, responsible for client-side CRUD operations and server synchronization.
 
-- Holds BaseDataObj
-- Sends CRUD requests to the server via API
-- Applies returned JSON to the local database
+- Holds `BaseDataObj`
+- Sends CRUD operations to the server via API calls
+- Applies JSON returned from the server to the local side
 - Implements `ISyncBaseDataObj`
 
-SyncBaseDataObj represents the **client‑side synchronization CRUD line**.
+`SyncBaseDataObj` is **the client-side Sync CRUD Line**.
 
 ---
 
-## **3. BaseDataObjMgr (Manager of the Primary CRUD Line)**
+## 3. BaseDataObjMgr (Manager of the Canonical CRUD Line)
 
-BaseDataObjMgr manages collections of BaseDataObj and coordinates server‑side CRUD operations.
+`BaseDataObjMgr` manages a collection of `BaseDataObj` instances and oversees server-side CRUD operations.
 
 - Loads data from the database
-- Creates and manages BaseDataObj instances
-- Performs delete, update, and other primary CRUD operations
-- Implements `IBaseDataObjMgr` and `IsrvBaseDataObjMgr`
+- Creates, finds, and disposes `BaseDataObj` instances
+- Executes `BaseDataObj` methods through this class even for deleting entity data
+- Implements `IBaseDataObjMgr` / `IsrvBaseDataObjMgr`
 
-BaseDataObjMgr is the **manager of the primary CRUD line**.
+`BaseDataObjMgr` is **the manager of the Canonical CRUD Line**.
 
 ---
 
-## **4. SyncBaseDataObjMgr (Manager of the Synchronization CRUD Line)**
+## 4. SyncBaseDataObjMgr (Manager of the Sync CRUD Line)
 
-SyncBaseDataObjMgr contains BaseDataObjMgr and manages collections of SyncBaseDataObj.
+`SyncBaseDataObjMgr` encapsulates `BaseDataObjMgr` and manages a collection of `SyncBaseDataObj` instances.
 
-- Holds BaseDataObjMgr
-- Creates and manages SyncBaseDataObj instances
-- Handles API‑based synchronization
+- Holds `BaseMgr`
+- Creates and manages `SyncObj` instances
+- Handles synchronization with the API
 - Implements `ISyncBaseDataObjMgr`
 
-SyncBaseDataObjMgr is the **manager of the synchronization CRUD line**.
+`SyncBaseDataObjMgr` is **the manager of the Sync CRUD Line**.
 
 ---
 
-## **5. NxDataController (CRUD Line Connection Point)**
+## 5. NxDataController (Server-Side CRUD Line Connection Point)
 
-NxDataController receives CRUD requests from the Sync layer and accesses the server database through BaseDataObjMgr.
+`NxDataController` receives CRUD requests from the `Sync` side and accesses the server database through `BaseDataObjMgr`.
 
-- Receives requests from SyncObj / SyncMgr
-- Uses BaseDataObjMgr to operate on the database
-- Returns JSON to update the synchronization line
+- Receives requests from `SyncObj` / `SyncMgr`
+- Operates on the database using `BaseDataObj` and its `Mgr`
+- Returns JSON to be applied to the sync line
 
-The controller acts as the **gateway connecting the primary CRUD line and the synchronization CRUD line**.
+`Controller` is **the gate connecting the Canonical Line and the Sync Line**.
 
 ---
 
-## **CRUD Processing Line Flow (Synchronization Cycle)**
+## CRUD Processing Line Flow (Sync Cycle)
 
 1. **UI → SyncObj**  
-   Client‑side CRUD operation occurs
+   A CRUD operation occurs on the client side
 
 2. **SyncObj → Controller**  
-   CRUD request is sent via API
+   Sends the CRUD request via an API call
 
 3. **Controller → BaseMgr / BaseObj**  
-   Server‑side primary CRUD line processes the request
+   Processed on the server-side Canonical CRUD Line
 
-4. **Controller → SyncObj (JSON Response)**  
-   Result is returned to the synchronization line
+4. **Controller → SyncObj (JSON Return)**  
+   Returns the processing result to the sync line
 
 5. **SyncObj → Local DB**  
-   JSON is applied to the client‑side in‑memory database
+   Applies the JSON locally and updates the sync line
 
-This cycle ensures that **the server’s primary CRUD line and the client’s synchronization CRUD line remain consistent at all times**.
+Through this cycle, **a structure is established in which the server-side Canonical CRUD Line and the client-side Sync CRUD Line always remain consistent**.
 
 ---
 
-## **Characteristics of This Architecture**
+## Characteristics of This Structure
 
-- Base (primary) and Sync (synchronization) layers are fully separated
-- CRUD processing cycles never break
-- UI interacts only with the synchronization line, ensuring safety
-- Server handles only the primary line, ensuring robustness
-- Interfaces guarantee type consistency
-- Easily extensible to other data types
+- Complete separation between `Base` (canonical) and `Sync` (synchronization)
+- The CRUD processing line cycle does not break down
+- Safe for the UI because it works with the sync line
+- Robust because the server side deals only with the canonical line
+- Type consistency is guaranteed by interfaces
+- Easy to extend and directly applicable to other data types

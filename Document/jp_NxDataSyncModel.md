@@ -1,8 +1,8 @@
-#  Nx データ同期モデル（CRUD処理ライン構造）概要
+#  Nexus データ同期モデル（CRUD処理ライン構造）概要
 
-Nx のデータ管理は、  
+Nexus のデータ管理は、  
 **「Base（正本CRUDライン）」「Sync（同期CRUDライン）」「Controller（ライン接続点）」**  
-の三層構造で設計されている。
+の三つの構造で設計されている。
 
 この構造により、  
 クライアントとサーバー間でデータの整合性を保ちながら、  
@@ -10,7 +10,7 @@ Nx のデータ管理は、
 
 ---
 
-##  1. BaseDataObj（正本CRUDライン）
+##  1. BaseDataObj（正本および実体データベースCRUDライン）
 
 BaseDataObj は  
 **サーバー側の実体データおよびクライアント側インメモリDBの実体**  
@@ -46,8 +46,8 @@ BaseDataObjMgr は BaseDataObj の集合を管理し、
 サーバー側の CRUD 処理を統括する。
 
 - DBからデータを読み込む  
-- BaseObj を生成・管理  
-- 削除・更新などの正本CRUD処理  
+- BaseDataObj を生成・検索・破棄  
+- 実体データの削除もこのクラスを通してBaseDataObjのメソッドを実行する。  
 - IBaseDataObjMgr / IsrvBaseDataObjMgr を実装
 
 BaseDataObjMgr は **正本CRUDラインの管理者**。
@@ -68,16 +68,16 @@ SyncBaseDataObjMgr は **同期CRUDラインの管理者**。
 
 ---
 
-##  5. NxDataController（CRUDライン接続点）
+##  5. NxDataController（サーバー側CRUDライン接続点）
 
 NxDataController は Sync 系からの CRUD 要求を受け取り、  
 BaseDataObjMgr を通してサーバーの DB にアクセスする。
 
 - SyncObj / SyncMgr からの要求を受ける  
-- BaseMgr を使って DB を操作  
+- BaseDataObj及びMgr を使って DB を操作  
 - JSON を返して同期ラインへ反映
 
-Controller は **正本ラインと同期ラインを接続するゲート**。
+Controller は **正本と同期ラインを接続するゲート**。
 
 ---
 

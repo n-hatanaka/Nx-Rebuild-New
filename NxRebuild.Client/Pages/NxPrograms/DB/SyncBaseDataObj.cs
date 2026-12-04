@@ -284,6 +284,19 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
 
                 // ★ サーバーへ送る JSON を生成（ワークに保存された最新状態から作成）
                 var postJson = _dataObj.TblToJson(newID, tran);
+
+                //クライアント側バリデーション
+                var validResult = _dataObj._Validate(OperationType.Save, postJson);
+
+                if (!validResult.Success) {
+                    tran.Rollback();
+                    return new NxOperationResult<TKey> {
+                        ValidationErrorCode = validResult.ValidationErrorCode,
+                        Message = validResult.Message
+                    };
+                }
+
+                // ★ サーバーへ送信（HTTP POST）
                 var url = $"{ApiRoute}/Save/{SendID}";
 
                 HttpResponseMessage response;
