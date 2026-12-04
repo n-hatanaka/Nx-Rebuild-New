@@ -137,7 +137,7 @@ namespace NxRebuild.shared {
 
             _nameColName = meta.NameCol;
             _DataTypeColName = meta.DataTypeCol;
-            _updatedAtCol = meta.UpdateAtCol;
+            _updatedAtCol = meta.UpdatedAtCol;
             _lockedAtCol = meta.LockedAtCol;
             _lockedByCol = meta.LockedByCol;
             _lockTimeOutLimit = TimeSpan.FromSeconds(meta.LockTimeOutSec);

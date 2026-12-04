@@ -572,7 +572,7 @@ namespace NxRebuild.shared {
             _w_detailTblList = meta.WorkDtlTblList;
             DataType = meta.DataType;
             RootName = meta.RootName;
-            _updatedAtCol = meta.UpdateAtCol;
+            _updatedAtCol = meta.UpdatedAtCol;
             _lockedByCol = meta.LockedByCol;
             _lockedAtCol = meta.LockedAtCol;
             _tenantCodeCol = meta.TenantCodeCol;

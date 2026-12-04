@@ -23,7 +23,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB.RyLib {
         NameCol = "Z_code",
         IdCol = "id",
 
-        UpdateAtCol = "",
+        UpdatedAtCol = "",
         LockedByCol = "",
         LockedAtCol = "",
 

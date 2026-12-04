@@ -25,13 +25,13 @@ namespace NxRebuild.Api.Controllers {
         protected NpgsqlConnection _db;
         protected readonly UserManager<ApplicationUser> _userMgr;
         //次の四つのメンバは初期化時にハードコード
-        protected string _tblName;//メタデータのテーブル名
+        protected string _primaryTableName;//メタデータのテーブル名
         protected string _nameColName; //テーブルのデータ名カラムのカラム名
         protected string _idColName;//テーブルのIDカラムのカラム名
         protected string[] _priTblPkColList; //テーブルのPKカラムのカラム名リスト
         protected string _parentIdCol; //テーブルの親IDカラムのカラム名
         protected string _tenantCodeCol;
-        protected string _updateAtCol;
+        protected string _updatedAtCol;
         protected string _lockedAtCol;
         protected string _lockedByCol;
         protected string _dataTypeCol;
@@ -53,10 +53,10 @@ namespace NxRebuild.Api.Controllers {
             if (meta == null)
                 throw new Exception($"NxObjsMetaDataAttribute が {typeof(T).Name} に設定されていません。");
 
-            _tblName = meta.PrimaryTable;
+            _primaryTableName = meta.PrimaryTable;
             _nameColName = meta.NameCol;
             _tenantCodeCol = meta.TenantCodeCol;
-            _updateAtCol = meta.UpdateAtCol;
+            _updatedAtCol = meta.UpdatedAtCol;
             _lockedAtCol = meta.LockedAtCol;
             _lockedByCol = meta.LockedByCol;
 
@@ -174,8 +174,8 @@ namespace NxRebuild.Api.Controllers {
                     if (!string.IsNullOrWhiteSpace(_lockedAtCol))
                         row[_lockedAtCol] = obj.LockedAt;
 
-                    if (!string.IsNullOrWhiteSpace(_updateAtCol))
-                        row[_updateAtCol] = obj.UpdatedAt;
+                    if (!string.IsNullOrWhiteSpace(_updatedAtCol))
+                        row[_updatedAtCol] = obj.UpdatedAt;
 
 
 
@@ -231,7 +231,7 @@ namespace NxRebuild.Api.Controllers {
                 if (!hasCustomQuery && refreshedAt > DateTime.MinValue) {
                     // Recordクエリが空なので、refreshedAt による差分同期条件を有効化する
                     q.Or.Add(new Condition {
-                        Column = _updateAtCol,
+                        Column = _updatedAtCol,
                         Operator = ">=",
                         Value = refreshedAt
                     });
@@ -637,7 +637,7 @@ namespace NxRebuild.Api.Controllers {
             // ★ JSON を Dictionary に変換
             var workingRaw = JsonSerializer.Deserialize<List<TableJson>>(SaveJson);
 
-            var Table = workingRaw.First(t => t.Table == this._tblName);
+            var Table = workingRaw.First(t => t.Table == this._primaryTableName);
 
             try {
                 var Row = Table.Rows.First();
@@ -665,7 +665,7 @@ namespace NxRebuild.Api.Controllers {
                     Row[obj.IdColName] = realID;
 
                     // 子テーブルFK更新
-                    foreach (var tbl in workingRaw.Where(t => t.Table != this._tblName)) {
+                    foreach (var tbl in workingRaw.Where(t => t.Table != this._primaryTableName)) {
                         foreach (var row in tbl.Rows) {
                             row[obj.IdColName] = realID;
                         }
@@ -694,7 +694,7 @@ namespace NxRebuild.Api.Controllers {
                 }
 
                 var UpdateAtsrv = DateTime.UtcNow;//.ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
-                Row[_updateAtCol] = UpdateAtsrv;
+                Row[_updatedAtCol] = UpdateAtsrv;
                 SaveJson = JsonSerializer.Serialize(workingRaw);
 
                 // 保存処理へ

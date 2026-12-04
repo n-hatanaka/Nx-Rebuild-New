@@ -104,7 +104,7 @@ namespace NxRebuild.shared {
 
         NameCol = "Z_name",
         IdCol = "LocalCode",
-        UpdateAtCol = "Update_at",
+        UpdatedAtCol = "Update_at",
         LockedByCol = "locked_by",
         LockedAtCol = "locked_at",
         LockTimeOutSec = 600,

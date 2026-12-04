@@ -27,7 +27,7 @@ namespace NxRebuild.shared {
         NameCol = "Name",
         IdCol = "Ry_Code",
         DataTypeCol = "Type",
-        UpdateAtCol = "Update_at",
+        UpdatedAtCol = "Update_at",
         LockedByCol = "locked_by",
         LockedAtCol = "locked_at",
         LockTimeOutSec = 600,

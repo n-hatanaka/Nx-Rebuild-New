@@ -47,7 +47,7 @@ namespace NxRebuild.shared {
         // その他メタ情報
         public string NameCol { get; set; } = "";
         public string DataTypeCol { get; set; } = "";
-        public string UpdateAtCol { get; set; } = "";
+        public string UpdatedAtCol { get; set; } = "";
         public string LockedByCol { get; set; } = "";
         public string LockedAtCol { get; set; } = "";
         public string TenantCodeCol { get; set; } = "";
