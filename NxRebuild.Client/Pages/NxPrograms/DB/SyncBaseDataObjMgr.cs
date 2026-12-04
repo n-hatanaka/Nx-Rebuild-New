@@ -53,11 +53,11 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
         //await すると、デッドロックします。再描画のような軽い処理だけにしてください。
         public event Action? DataChanged;　//更新イベント
 
-        public string TblName => _baseDataObjMgr.TblName;
+        public string primaryTblName => _baseDataObjMgr.primaryTblName;
         public string TenantCodeCol => _baseDataObjMgr.TenantCodeCol;
         public string[] DetailTableList => _baseDataObjMgr.DetailTableList;
         public string InfoTbl => _baseDataObjMgr.InfoTbl;
-        public string W_TblName => _baseDataObjMgr.W_TblName;
+        public string W_primaryTblName => _baseDataObjMgr.W_primaryTblName;
         public string[] W_DetailTblList => _baseDataObjMgr.W_DetailTblList;
 
         public Dictionary<string, object?> ForeignKeys {
@@ -211,7 +211,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
         }
 
         public virtual async Task<IEnumerable<dynamic>> LoadRecordsAsync() {
-            string sql = $"SELECT * FROM \"{TblName}\" WHERE \"{TenantCodeCol}\" = @TenantCode;";
+            string sql = $"SELECT * FROM \"{primaryTblName}\" WHERE \"{TenantCodeCol}\" = @TenantCode;";
             return await DBcon.QueryAsync<dynamic>(sql, new { TenantCode = TenantCode });
         }
 
@@ -568,10 +568,10 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
                     // =======================================================
                     // 削除済みデータの扱い
                     // Nxでは削除は「正史のスナップショットに存在しない」ことで表現されます。
-                    // Update_at = MaxValue かつ LockedAt = MinValue の組み合わせは
+                    // UpdatedAt = MaxValue かつ LockedAt = MinValue の組み合わせは
                     // 「サーバーで削除済み」を意味します。
                     // =======================================================
-                    if (target.Update_at == DateTime.MaxValue
+                    if (target.UpdatedAt == DateTime.MaxValue
                         && target.LockedAt == DateTime.MinValue) {
 
                         await _baseDataObjMgr._DeleteDataObjFromListAsync(target.DataID, false, tran);
@@ -717,7 +717,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
             if (NxTypeMapper.Current == null)
                 throw new Exception("NxTypeMap が初期化されていません。");
 
-            return NxTypeMapper.Current.CreateEmptyRow(TblName);
+            return NxTypeMapper.Current.CreateEmptyRow(primaryTblName);
         }
 
         public virtual async Task<NxOperationResult<TKey>> ReceiveDataAsync(

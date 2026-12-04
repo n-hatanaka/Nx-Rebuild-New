@@ -100,7 +100,7 @@ namespace NxRebuild.shared {
             ParentID = obj.ParentID;
             CurrUsrID = obj.CurrUsrID;
             LockerID = obj.LockerID;
-            Update_at = obj.Update_at;
+            Update_at = obj.UpdatedAt;
             LockedAt = obj.LockedAt;
             LocationKind = obj.LocationKind;
             RawJson = rawJson;

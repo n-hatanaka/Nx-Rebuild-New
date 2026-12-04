@@ -336,7 +336,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.MDI.RyLib {
             //    CurrUsrID = RyData.CurrUsrID
             //};
 
-            //e._SetProperties(NxTypeMapper.Current.CreateEmptyRow(RowMgr.TblName));
+            //e._SetProperties(NxTypeMapper.Current.CreateEmptyRow(RowMgr.primaryTblName));
             //e._SetProperties(new Dictionary<string, object?> {
             //    ["tenant_code"] = RyData.TenantCode,
             //    ["Ry_Code"] = CurrentRyCode,

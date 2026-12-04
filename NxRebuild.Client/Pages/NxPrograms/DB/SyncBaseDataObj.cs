@@ -23,7 +23,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
 
         protected BaseDataObj<TKey> DataObj { get => _dataObj; }
 
-        public string UpdateAtCol => _dataObj.UpdateAtCol;
+        public string UpdatedAtCol => _dataObj.UpdatedAtCol;
         public string LockedAtCol => _dataObj.LockedAtCol;
         public string LockedByCol => _dataObj.LockedByCol;
         public string TenantCodeCol => _dataObj.TenantCodeCol;
@@ -47,9 +47,9 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
             set => _dataObj.ParentDataObj = value;
         }
 
-        public List<(string, List<Dictionary<string, object?>>)> SubTables {
-            get => _dataObj.SubTables;
-            set => _dataObj.SubTables = value;
+        public List<(string, List<Dictionary<string, object?>>)> DetailTables {
+            get => _dataObj.DetailTables;
+            set => _dataObj.DetailTables = value;
         }
         protected void _Validate(OperationType operationType) => _dataObj._Validate(operationType);
 
@@ -146,8 +146,8 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
             set => _dataObj.DataType = value;
         }
 
-        public DateTime Update_at {
-            get => _dataObj.Update_at;
+        public DateTime UpdatedAt {
+            get => _dataObj.UpdatedAt;
         }
         public Guid LockerID {
             get => _dataObj.LockerID;
@@ -168,10 +168,10 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
 
         public string NameColName => _dataObj.NameColName;
         public string IdColName => _dataObj.IdColName;
-        public string TblName => _dataObj.TblName;
+        public string primaryTblName => _dataObj.primaryTblName;
         public string[] DetailTableList => _dataObj.DetailTableList;
         public string InfoTbl => _dataObj.InfoTbl;
-        public string W_TblName => _dataObj.W_TblName;
+        public string W_primaryTblName => _dataObj.W_primaryTblName;
         public string[] W_DetailTblList => _dataObj.W_DetailTblList;
 
         protected void ApplyWorkingToRaw(Dictionary<string, object?> workingRaw) => _dataObj.ApplyWorkingToRaw(workingRaw);
@@ -269,7 +269,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
                 // 4. 【本テーブル（正本）への保存・反映】
                 // ワークテーブルに確定した内容を、本番の本テーブル（_primaryTableName / _detailTableList）へ書き込む
                 // ただし、ワークテーブルが存在しない設計の場合（本テーブルと同じテーブル名）の場合は保存済なので実行しない
-                if (_dataObj.W_TblName != _dataObj._primaryTableName) {
+                if (_dataObj.W_primaryTblName != _dataObj._primaryTableName) {
 
                     if (!await _dataObj.SaveQueryExec(tran)) {
                         tran.Rollback();
@@ -850,10 +850,10 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
         }
 
 
-        //何かしらの更新をした時にサーバーから返ってきたメタデータ（TblName）を更新する際に使用する。
+        //何かしらの更新をした時にサーバーから返ってきたメタデータ（primaryTblName）を更新する際に使用する。
         //例えばRenameとか
         protected async Task<bool> UpdateRawDataToTbl(Dictionary<string, object> raw, IDbTransaction transaction) {
-            raw = NxTypeMapper.ConvertRow(TblName, raw);
+            raw = NxTypeMapper.ConvertRow(primaryTblName, raw);
 
             // ★ UPSERT 用のカラム構築
             var cols = new List<string>();
@@ -873,7 +873,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
             var pkCols = _dataObj._primaryTblPKList;
             // ★ UPSERT SQL（DELETE を使わないので FK が壊れない）
             string sql = $@"
-                                INSERT INTO ""{TblName}""
+                                INSERT INTO ""{primaryTblName}""
                                 ({string.Join(", ", cols)})
                                 VALUES ({string.Join(", ", vals)})
                                 ON CONFLICT ({string.Join(", ", pkCols.Select(c => $"\"{c}\""))})

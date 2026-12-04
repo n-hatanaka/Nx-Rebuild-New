@@ -46,7 +46,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.MDI.Tree_List_View {
 
             // ExtraData に必要な情報を投影
             ExtraData["locked_at"] = obj.LockedAt;
-            ExtraData["update_at"] = obj.Update_at;
+            ExtraData["update_at"] = obj.UpdatedAt;
             ExtraData["id"] = obj.DataID;
             ExtraData["parent_id"] = obj.ParentID;
         }
@@ -94,7 +94,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.MDI.Tree_List_View {
 
             // ExtraData に必要な情報を投影
             ExtraData["locked_at"] = obj.LockedAt;
-            ExtraData["update_at"] = obj.Update_at;
+            ExtraData["update_at"] = obj.UpdatedAt;
             ExtraData["id"] = obj.DataID;
             ExtraData["parent_id"] = obj.ParentID;
         }

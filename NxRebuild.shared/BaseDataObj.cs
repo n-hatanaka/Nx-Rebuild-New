@@ -46,15 +46,15 @@ namespace NxRebuild.shared {
         //複合PKが設定されている場合はこのプロパティでセットもしくは取得する
         Dictionary<string, object?> PrimaryPKDict { get; set; }
 
-        // 親から確定済みで渡されるFK（カラム名→値）。値の正本は _rawData
+        // データ構造上の親から確定済みで渡されるFK（カラム名→値）。値の正本は _rawData
         Dictionary<string, object?> ForeignKeys { get; set; }
 
         string DataName { get; }
         NxDataType DataType { get; set; }
         IDbConnection DBcon { get; set; }
         string ParentIDColName { get; }
-        TKey ParentID { get; set; }
-        IBaseDataObj<TKey>? ParentDataObj { get; set; }
+        TKey ParentID { get; set; }　//データツリー構造上の親ID
+        IBaseDataObj<TKey>? ParentDataObj { get; set; }//データツリー構造上の親オブジェクト
         string IdColName { get; }
         string InfoTbl { get; }
         DateTime LockedAt { get; }
@@ -62,13 +62,13 @@ namespace NxRebuild.shared {
         string NameColName { get; }
         string[] DetailTableList { get; }
         object SelfObjMgr { get; set; }
-        string TblName { get; }
+        string primaryTblName { get; }
         Guid TenantCode { get; set; }
-        DateTime Update_at { get; }
-        string W_TblName { get; }
+        DateTime UpdatedAt { get; }
+        string W_primaryTblName { get; }
         string[] W_DetailTblList { get; }
         NxLocationKind LocationKind { get; }
-        List<(string TableName, List<Dictionary<string, object?>> Rows)> SubTables { get; set; }
+        List<(string TableName, List<Dictionary<string, object?>> Rows)> DetailTables { get; set; }
         void CreateWorkingMemory(Dictionary<string, object?> workingRaw);
         void CreateWorkingDetailTables(List<(string, List<Dictionary<string, object?>>)> workingSubList);
 
@@ -78,7 +78,6 @@ namespace NxRebuild.shared {
 
         Task<bool> JsonToTblAsync(string json, IDbTransaction tran);
 
-        // ★ ここから NxOperationResult に統一
         Task<NxOperationResult<TKey>> DataOpenAsync();
         Task<NxOperationResult<TKey>> DataCloseAsync();
         Task<NxOperationResult<TKey>> ReNameAsync(string newName);
@@ -138,7 +137,7 @@ namespace NxRebuild.shared {
 
             _nameColName = meta.NameCol;
             _DataTypeColName = meta.DataTypeCol;
-            _updateAtCol = meta.UpdateAtCol;
+            _updatedAtCol = meta.UpdateAtCol;
             _lockedAtCol = meta.LockedAtCol;
             _lockedByCol = meta.LockedByCol;
             _lockTimeOutLimit = TimeSpan.FromSeconds(meta.LockTimeOutSec);
@@ -146,7 +145,7 @@ namespace NxRebuild.shared {
             _idColName = meta.IdCol;
             _parentIDColName = meta.ParentIDCol;
             _infoTbl = meta.InfoTable;
-            _w_tblName = meta.WorkPriTable;
+            _w_primaryTblName = meta.WorkPriTable;
             _w_detailTblList = Clean(meta.WorkDtlTblList);
             _datatype = meta.DataType;
         }
@@ -157,17 +156,17 @@ namespace NxRebuild.shared {
         public Dictionary<string, object> _rawData = new();
 
         protected string _nameColName; //テーブルのデータ名カラムのカラム名
-        protected string _updateAtCol;
-        protected string _lockedByCol;
-        protected string _lockedAtCol;
+        protected string _updatedAtCol; //テーブルの更新日時カラムのカラム名
+        protected string _lockedByCol; // ロックユーザーIDカラムのカラム名
+        protected string _lockedAtCol;　// ロック日時カラムのカラム名
         protected TimeSpan _lockTimeOutLimit;// ロックタイムアウト時間 
-        protected string _tenantCodeCol;
+        protected string _tenantCodeCol; // テナントコードを保持するカラムのカラム名
         protected string _idColName;//テーブルのIDカラムのカラム名
         protected string _DataTypeColName;//テーブルのデータ種別カラムのカラム名
         public string _parentIDColName;//テーブルの親IDカラムのカラム名
         public string _primaryTableName; //データ名等基本データが格納されるテーブル名
 
-        public string[] _primaryTblPKList;
+        public string[] _primaryTblPKList; //主テーブルのPKカラム名リスト
         public string[] _detailTableList;//材料など詳細データが格納されるテーブル名
         public Dictionary<string, string[]> _detailTblPKList;//詳細テーブルのPKカラム名リスト>
         protected string _infoTbl;//_tblNameに加え栄養素などの集計結果が入っているテーブル
@@ -175,25 +174,25 @@ namespace NxRebuild.shared {
         //ワークテーブル名、ワークテーブルを持たない場合は
         //_primaryTableName,_detailTableList
         //と同じ値を設定すること
-        protected string _w_tblName;
+        protected string _w_primaryTblName;
         protected string[] _w_detailTblList;
 
         public IBaseDataObj<TKey>? ParentDataObj { get; set; }
         public string NameColName => _nameColName;
         public string IdColName => _idColName;
-        public string UpdateAtCol => _updateAtCol;
+        public string UpdatedAtCol => _updatedAtCol;
         public string LockedAtCol => _lockedAtCol;
         public string LockedByCol => _lockedByCol;
         public string TenantCodeCol => _tenantCodeCol;
         public string ParentIDColName => _parentIDColName;
-        public string TblName => _primaryTableName;
+        public string primaryTblName => _primaryTableName;
         public string[] DetailTableList => _detailTableList;
         public string InfoTbl => _infoTbl;
-        public string W_TblName => _w_tblName;
+        public string W_primaryTblName => _w_primaryTblName;
         public string[] W_DetailTblList => _w_detailTblList;
 
         protected NxDataType _datatype;
-        protected DateTime _update_at;
+        protected DateTime _updated_at;
         protected Guid _locker_ID;
         protected DateTime _locked_at;
 
@@ -314,10 +313,10 @@ namespace NxRebuild.shared {
             }
         }
 
-        public DateTime Update_at {
+        public DateTime UpdatedAt {
             get {
                 try {
-                    if (_rawData.TryGetValue(UpdateAtCol, out var v) && v != null && v is not DBNull)
+                    if (_rawData.TryGetValue(UpdatedAtCol, out var v) && v != null && v is not DBNull)
                         return Convert.ToDateTime(v);
                 } catch {
                     // 苦肉の策：
@@ -470,7 +469,7 @@ namespace NxRebuild.shared {
 
         // --- サブテーブル を保持する ---
         // 小さいサブテーブルを常時ロードしておきたいときだけ使う（通常は使用しない
-        public List<(string TableName, List<Dictionary<string, object?>> Rows)> SubTables { get; set; }
+        public List<(string TableName, List<Dictionary<string, object?>> Rows)> DetailTables { get; set; }
                                                         = new List<(string, List<Dictionary<string, object?>>)>();
 
         public bool Opened { get; set; }
@@ -635,7 +634,7 @@ namespace NxRebuild.shared {
             List<(string, List<Dictionary<string, object?>>)> workingSubList) {
             workingSubList.Clear();
 
-            foreach (var (tableName, rows) in SubTables) {
+            foreach (var (tableName, rows) in DetailTables) {
                 var newRows = rows.Select(r => new Dictionary<string, object?>(r)).ToList();
                 workingSubList.Add((tableName, newRows));
             }
@@ -646,7 +645,7 @@ namespace NxRebuild.shared {
         // （メモリ上にサブテーブルを保持したいときだけ使う。通常は使わない）
         // ---------------------------------------------------------
         public virtual async Task _LoadDetailTablesFromRawAsync() {
-            SubTables.Clear(); // 全サブテーブルをクリア
+            DetailTables.Clear(); // 全サブテーブルをクリア
 
             foreach (var dtl in _detailTableList) {
 
@@ -676,8 +675,8 @@ namespace NxRebuild.shared {
                     .Select(row => new Dictionary<string, object?>(row))
                     .ToList();
 
-                // ★ SubTables に追加
-                SubTables.Add((dtl, subList));
+                // ★ DetailTables に追加
+                DetailTables.Add((dtl, subList));
             }
         }
 
@@ -899,7 +898,7 @@ namespace NxRebuild.shared {
                 // ローカル専用ではロック機能を使わない
 
                 // ワークテーブルが存在するエンティティは、ワークテーブルを削除して再作成する
-                if (_primaryTableName != _w_tblName) {
+                if (_primaryTableName != _w_primaryTblName) {
                     await _DeleteWorksAsync();
                     await _InsertWorksAsync();
                 }
@@ -1021,7 +1020,7 @@ namespace NxRebuild.shared {
 
         // softデリートメソッド ※ API 層からの削除についてプライマリテーブルに対しては必ずこれを実行する。
         // 論理削除を実装する：
-        //   - TblName テーブルのレコードを「削除済み」と扱える状態にする
+        //   - primaryTblName テーブルのレコードを「削除済み」と扱える状態にする
         //     （Nxの標準は：Updated_atを最大値に、Locked_atを最小値にすることで削除済と判定するが、
         //     　アプリケーションロジックとしてソフトデリートを実装する場合は明示的に無効化フラグを
         //     　持たせそのフラグで判定するロジックに修正することを推奨）。
@@ -1041,7 +1040,7 @@ namespace NxRebuild.shared {
 
             string sql = $@"
                             UPDATE ""{_primaryTableName}""
-                            SET ""{UpdateAtCol}"" = @UpdateAt,
+                            SET ""{UpdatedAtCol}"" = @UpdateAt,
                                 ""{LockedAtCol}"" = @LockedAt
                             WHERE {whereClause};
                         ";
@@ -1128,11 +1127,11 @@ namespace NxRebuild.shared {
                 }
 
                 // 2. メインワークテーブル（_w_primarytblName）の物理削除
-                if (!string.IsNullOrEmpty(_w_tblName)) {
-                    var (priWhereClause, priParam) = BuildWhere(table: _w_tblName);
+                if (!string.IsNullOrEmpty(_w_primaryTblName)) {
+                    var (priWhereClause, priParam) = BuildWhere(table: _w_primaryTblName);
 
                     string priSql = $@"
-                        DELETE FROM ""{_w_tblName}""
+                        DELETE FROM ""{_w_primaryTblName}""
                         WHERE {priWhereClause};
                     ";
 
@@ -1153,7 +1152,7 @@ namespace NxRebuild.shared {
         public virtual async Task<bool> _InsertWorksAsync(IDbTransaction? transaction = null) {
             try {
                 // 1. メインテーブルの複製（_primaryTableName → _w_primarytblName）
-                if (!string.IsNullOrEmpty(_primaryTableName) && !string.IsNullOrEmpty(_w_tblName)) {
+                if (!string.IsNullOrEmpty(_primaryTableName) && !string.IsNullOrEmpty(_w_primaryTblName)) {
                     // PK ＋ FK の WHERE 句を動的生成
                     var (priWhereClause, priParam) = BuildWhere();
 
@@ -1172,7 +1171,7 @@ namespace NxRebuild.shared {
                     if (recordObj != null) {
                         var record = (IDictionary<string, object>)recordObj;
                         // 型マッピング等を通して一応正規化しておく
-                        var normalized = NxTypeMapper.ConvertRow(_w_tblName, record);
+                        var normalized = NxTypeMapper.ConvertRow(_w_primaryTblName, record);
 
                         var cols = string.Join(", ", normalized.Keys.Select(k => $@"""{k}"""));
                         var vals = string.Join(", ", normalized.Keys.Select(k => $@"""{k}""")); // プレースホルダーは @key
@@ -1186,7 +1185,7 @@ namespace NxRebuild.shared {
                         }
 
                         string insertPriSql = $@"
-                            INSERT INTO ""{_w_tblName}""
+                            INSERT INTO ""{_w_primaryTblName}""
                             ({string.Join(", ", colNames)})
                             VALUES({string.Join(", ", valParams)})
                             ON CONFLICT DO NOTHING;
@@ -1316,7 +1315,7 @@ namespace NxRebuild.shared {
                 string sql = $@"
                                 UPDATE ""{_primaryTableName}""
                                 SET ""{NameColName}"" = @name,
-                                    ""{UpdateAtCol}"" = @update_at
+                                    ""{UpdatedAtCol}"" = @update_at
                                 WHERE {whereClause};
                             ";
 
@@ -1427,7 +1426,7 @@ namespace NxRebuild.shared {
                 // 4. 【本テーブル（正本）への保存・反映】
                 // ワークテーブルに確定した内容を、本番の本テーブル（_primaryTableName / _detailTableList）へ書き込む
                 // ただし、ワークテーブルが存在しない設計の場合（本テーブルと同じテーブル名）の場合は保存済なので実行しない
-                if (_w_tblName != _primaryTableName) {
+                if (_w_primaryTblName != _primaryTableName) {
 
                     if (!await SaveQueryExec(tran)) {
                         tran.Rollback();
@@ -1613,7 +1612,7 @@ namespace NxRebuild.shared {
 
             try {
                 // ワーク保存時の更新日時をセット
-                workingRaw[_updateAtCol] = DateTime.UtcNow;
+                workingRaw[_updatedAtCol] = DateTime.UtcNow;
 
                 var cols = new List<string>();
                 var vals = new List<string>();
@@ -1632,7 +1631,7 @@ namespace NxRebuild.shared {
                 var pkClause = string.Join(", ", _primaryTblPKList.Select(pk => $@"""{pk}"""));
 
                 string sql = $@"
-                    INSERT INTO ""{_w_tblName}""
+                    INSERT INTO ""{_w_primaryTblName}""
                     ({string.Join(", ", cols)})
                     VALUES ({string.Join(", ", vals)})
                     ON CONFLICT ({pkClause})
@@ -1701,7 +1700,7 @@ namespace NxRebuild.shared {
                         vals.Add($@"@{kv.Key}");
 
                         // PK および更新日時以外を UPDATE 対象にする
-                        if (!pkCols.Contains(kv.Key) && kv.Key != _updateAtCol)
+                        if (!pkCols.Contains(kv.Key) && kv.Key != _updatedAtCol)
                             updates.Add($@"""{kv.Key}"" = EXCLUDED.""{kv.Key}""");
                     }
 
@@ -1734,12 +1733,12 @@ namespace NxRebuild.shared {
         public virtual async Task<bool> SaveQueryExec(IDbTransaction transaction) {
             try {
                 // 1. メインテーブルの反映（_w_primarytblName → _primaryTableName）
-                if (!string.IsNullOrEmpty(_w_tblName) && !string.IsNullOrEmpty(_primaryTableName)) {
+                if (!string.IsNullOrEmpty(_w_primaryTblName) && !string.IsNullOrEmpty(_primaryTableName)) {
                     // PK ＋ FK の WHERE 句を動的生成
                     var (priWhereClause, priParam) = BuildWhere();
 
                     string selectWorkPriSql = $@"
-                        SELECT * FROM ""{_w_tblName}""
+                        SELECT * FROM ""{_w_primaryTblName}""
                         WHERE {priWhereClause};
                     ";
 
@@ -1832,7 +1831,7 @@ namespace NxRebuild.shared {
                                 dtlVals.Add($@"@{kv.Key}");
 
                                 // PK および update_at 以外のカラムを UPDATE 対象にする
-                                if (!pkCols.Contains(kv.Key) && kv.Key != _updateAtCol) {
+                                if (!pkCols.Contains(kv.Key) && kv.Key != _updatedAtCol) {
                                     dtlUpdates.Add($@"""{kv.Key}"" = EXCLUDED.""{kv.Key}""");
                                 }
                             }
@@ -1928,7 +1927,7 @@ namespace NxRebuild.shared {
                     lockReqUsr = CurrUsrID,
                     LockedByUserId = Locked_by,
                     Locked_at = Locked_at,
-                    Update_at = Update_at,
+                    Update_at = UpdatedAt,
                     LockTimeOutLimit = _lockTimeOutLimit,
                     HasError = false,
                     ErrorMessage = ""
@@ -1967,7 +1966,7 @@ namespace NxRebuild.shared {
                 // ============================================================
                 if (doLock) {
                     string sqlLock = $@"
-                UPDATE ""{TblName}""
+                UPDATE ""{primaryTblName}""
                 SET ""{LockedByCol}"" = @userId,
                     ""{LockedAtCol}"" = @lockedAt
                 WHERE {whereClause}
@@ -1993,7 +1992,7 @@ namespace NxRebuild.shared {
                             LockedByUserId = CurrUsrID,
                             Locked_at = now,
                             LockTimeOutLimit = _lockTimeOutLimit,
-                            Update_at = Update_at,
+                            Update_at = UpdatedAt,
                             HasError = false,
                             ErrorMessage = ""
                         };
@@ -2024,7 +2023,7 @@ namespace NxRebuild.shared {
                 // ② doLock == false → ロック解除要求
                 // ============================================================
                 string sqlUnlock = $@"
-                                    UPDATE ""{TblName}""
+                                    UPDATE ""{primaryTblName}""
                                     SET ""{LockedByCol}"" = NULL,
                                         ""{LockedAtCol}"" = NULL
                                     WHERE {whereClause}
@@ -2041,7 +2040,7 @@ namespace NxRebuild.shared {
                     Exists = true,
                     LockedByUserId = null,
                     Locked_at = null,
-                    Update_at = Update_at,
+                    Update_at = UpdatedAt,
                     LockTimeOutLimit = _lockTimeOutLimit,
                     lockReqUsr = CurrUsrID,
                     HasError = false,
@@ -2064,8 +2063,8 @@ namespace NxRebuild.shared {
                                 SELECT
                                     ""{LockedAtCol}"",
                                     ""{LockedByCol}"" AS ""UserId"",
-                                    ""{UpdateAtCol}""
-                                FROM ""{TblName}""
+                                    ""{UpdatedAtCol}""
+                                FROM ""{primaryTblName}""
                                 WHERE {whereClause};
                             ";
 
@@ -2087,8 +2086,8 @@ namespace NxRebuild.shared {
                 if (result.UserId != null)
                     Guid.TryParse(result.UserId.ToString(), out lockedByRaw);
 
-                var lockedAt = NxTypeMapper.Convert(TblName, LockedAtCol, (object?)result[LockedAtCol]) as DateTime?;
-                var updateAt = NxTypeMapper.Convert(TblName, UpdateAtCol, (object?)result[UpdateAtCol]) as DateTime?;
+                var lockedAt = NxTypeMapper.Convert(primaryTblName, LockedAtCol, (object?)result[LockedAtCol]) as DateTime?;
+                var updateAt = NxTypeMapper.Convert(primaryTblName, UpdatedAtCol, (object?)result[UpdatedAtCol]) as DateTime?;
 
                 var lockSt = new LockStatus {
                     Exists = true,

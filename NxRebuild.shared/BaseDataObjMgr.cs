@@ -18,14 +18,14 @@ namespace NxRebuild.shared {
         DateTime Refreshed_at { get; }
         Guid TenantCode { get; set; }
 
-        string TblName { get; }
+        string primaryTblName { get; }
         Dictionary<string, object?> PrimaryPKDict { get; set; }
         Dictionary<string, object?> ForeignKeys { get; set; }
 
         string[] DetailTableList { get; }
         string InfoTbl { get;  }
 
-        string W_TblName { get;  }
+        string W_primaryTblName { get;  }
         string[] W_DetailTblList { get; }
 
         IBaseDataObj<TKey>? Get(TKey id);
@@ -60,11 +60,11 @@ namespace NxRebuild.shared {
         DateTime Refreshed_at { get; }
         Guid TenantCode { get; set; }
 
-        string TblName { get; }
+        string primaryTblName { get; }
         string[] DetailTableList { get; }
         string InfoTbl { get; }
 
-        string W_TblName { get; }
+        string W_primaryTblName { get; }
         string[] W_DetailTblList { get; }
 
         Task<NxOperationResult<TKey>> DeleteDataAsync(IEnumerable<TKey> dataIDs, bool softDelete = false, IDbTransaction tran = null);
@@ -89,7 +89,8 @@ namespace NxRebuild.shared {
     //“責務分離” を成立させるための最低ラインです。
     public class Condition
     {
-        private static readonly HashSet<string> AllowedOperators = new()
+        private static readonly HashSet<string> AllowedOperators =
+            new(StringComparer.OrdinalIgnoreCase)
         {
             "=",
             "<>",
@@ -97,7 +98,11 @@ namespace NxRebuild.shared {
             "<",
             ">=",
             "<=",
-            "LIKE"
+            "LIKE",
+            "IS",
+            "IS NOT",
+            "IS NULL",
+            "IS NOT NULL"
         };
 
         private string _column;
@@ -120,18 +125,16 @@ namespace NxRebuild.shared {
         public object Value { get; set; }
 
         private string _operator = "=";
-        public string Operator
-        {
-            get
-            {
+
+        public string Operator {
+            get {
                 if (!AllowedOperators.Contains(_operator))
                     throw new ArgumentException($"Invalid operator: {_operator}");
 
                 return _operator;
             }
-            set
-            {
-                _operator = value;
+            set {
+                _operator = value?.Trim().ToUpperInvariant() ?? "=";
             }
         }
     }
@@ -273,7 +276,7 @@ namespace NxRebuild.shared {
 
       ■ なぜ Base に書かない？
         ・検索対象列はテーブルごとに違う
-        ・Base が列名を知ると抽象核が汚れる
+        ・Base が列名を知ると抽象化ができない
         ・Nx の世界線モデルでは Keyword は「テーブル固有世界線」
 
         よって Keyword は派生先で実装する。
@@ -398,12 +401,12 @@ namespace NxRebuild.shared {
 
         protected string _priymaryTableName;
 
-        protected string _updateAtCol;
+        protected string _updatedAtCol;
         protected string _lockedByCol;
         protected string _lockedAtCol;
         protected string _tenantCodeCol;
 
-        public string UpdateAtCol => _updateAtCol;
+        public string UpdateAtCol => _updatedAtCol;
         public string LockedAtCol => _lockedAtCol;
         public string LockedByCol => _lockedByCol;
         public string TenantCodeCol => _tenantCodeCol;
@@ -413,7 +416,7 @@ namespace NxRebuild.shared {
         protected string[] _primaryTblPKList;
         protected string[] _detailTableList;
         protected string _infoTbl;
-        protected string _w_tblName;
+        protected string _w_primaryTblName;
         protected string[] _w_detailTblList;
 
 
@@ -424,11 +427,11 @@ namespace NxRebuild.shared {
             set => _foreignKeys = value ?? new();
         }
 
-        public string TblName { get => _priymaryTableName; }//データ名等基本データが格納されるテーブル名
+        public string primaryTblName { get => _priymaryTableName; }//データ名等基本データが格納されるテーブル名
         public string[] DetailTableList { get => _detailTableList; }//明細データが格納されるサブテーブル名
         public string InfoTbl { get => _infoTbl; }//TblNameに加え栄養素などの集計結果が入っているテーブル(プロパティをビューから取得したいときはこれを使う
 
-        public string W_TblName { get => _w_tblName; }
+        public string W_primaryTblName { get => _w_primaryTblName; }
         public string[] W_DetailTblList { get => _w_detailTblList; }
 
         protected string RootName { get; set; }//rootNodeの表示名。空の場合はInitializeメソッドでRootNodeオブジェクトは作成されない
@@ -506,8 +509,8 @@ namespace NxRebuild.shared {
 
                 foreach (var obj in DataList) {
                     // DataList は ISyncBaseDataObj<TKey> を返すのでそのまま使える
-                    if (obj.Update_at > latestUpdate)
-                        latestUpdate = obj.Update_at;
+                    if (obj.UpdatedAt > latestUpdate)
+                        latestUpdate = obj.UpdatedAt;
 
                     if (obj.LockedAt > latestLocked)
                         latestLocked = obj.LockedAt;
@@ -565,11 +568,11 @@ namespace NxRebuild.shared {
             //_parentIDColName = meta.ParentIDCol;
             _detailTableList = meta.DetailTableList;
             _infoTbl = meta.InfoTable;
-            _w_tblName = meta.WorkPriTable;
+            _w_primaryTblName = meta.WorkPriTable;
             _w_detailTblList = meta.WorkDtlTblList;
             DataType = meta.DataType;
             RootName = meta.RootName;
-            _updateAtCol = meta.UpdateAtCol;
+            _updatedAtCol = meta.UpdateAtCol;
             _lockedByCol = meta.LockedByCol;
             _lockedAtCol = meta.LockedAtCol;
             _tenantCodeCol = meta.TenantCodeCol;
@@ -762,6 +765,14 @@ namespace NxRebuild.shared {
           
         }
 
+        protected virtual void ValidateColumn(string column) {
+            if (string.IsNullOrWhiteSpace(column))
+                throw new ArgumentException("Column is empty.");
+
+            if (!NxTypeMapper.HasColumn(_priymaryTableName, column))
+                throw new ArgumentException(
+                    $"Column '{column}' does not exist in table '{_priymaryTableName}'.");
+        }
 
         //RecordQueryをもとにSQLを組み立てる
         public virtual string _BuildSql(RecordQuery? q) {
@@ -794,20 +805,19 @@ namespace NxRebuild.shared {
 
             // 条件（Condition）を安全にSQL文字列に変換するヘルパー関数
             string FormatCondition(Condition c) {
+                ValidateColumn(c.Column);
+
                 var op = c.Operator?.Trim().ToUpper() ?? "=";
 
-                // "IS NULL" や "IS NOT NULL" が指定された場合、または Value が null の場合
-                if (op == "IS NULL" || op == "IS NOT NULL") {
+                if (op == "IS NULL" || op == "IS NOT NULL")
                     return $"\"{c.Column}\" {op}";
-                }
-                if ((op == "IS" || op == "=") && c.Value == null) {
-                    return $"\"{c.Column}\" IS NULL";
-                }
-                if ((op == "IS NOT" || op == "!=" || op == "<>") && c.Value == null) {
-                    return $"\"{c.Column}\" IS NOT NULL";
-                }
 
-                // 通常の比較演算子（=, >, >=, < など）
+                if ((op == "IS" || op == "=") && c.Value == null)
+                    return $"\"{c.Column}\" IS NULL";
+
+                if ((op == "IS NOT" || op == "!=" || op == "<>") && c.Value == null)
+                    return $"\"{c.Column}\" IS NOT NULL";
+
                 return $"\"{c.Column}\" {c.Operator} @{c.Column}";
             }
 
@@ -824,6 +834,8 @@ namespace NxRebuild.shared {
 
             // ORDER
             if (!string.IsNullOrEmpty(q.OrderBy)) {
+
+                ValidateColumn(q.OrderBy);
                 sql.Add($"ORDER BY \"{q.OrderBy}\" {(q.OrderDesc ? "DESC" : "ASC")}");
             }
 

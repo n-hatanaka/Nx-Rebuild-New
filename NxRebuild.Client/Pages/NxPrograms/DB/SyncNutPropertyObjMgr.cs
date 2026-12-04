@@ -25,7 +25,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
         //Initializeメソッドから呼び出される。栄養素プロパティのデータをDBから取得する。
         public override async Task<IEnumerable<dynamic>> LoadRecordsAsync() {
             // データベースから栄養素プロパティを取得する
-            string sql = $"SELECT * FROM \"{TblName}\" WHERE tenant_code = @TenantCode ORDER BY SortNo;";
+            string sql = $"SELECT * FROM \"{primaryTblName}\" WHERE tenant_code = @TenantCode ORDER BY SortNo;";
             
             return await DBcon.QueryAsync<dynamic>(sql, new { TenantCode = TenantCode });
         }

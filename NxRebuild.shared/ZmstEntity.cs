@@ -140,10 +140,10 @@ namespace NxRebuild.shared {
         public List<Dictionary<string, object?>> TanList {
             get {
                 // サブテーブルがまだ無い場合は作る
-                if (SubTables.Count == 0)
-                    SubTables.Add(("tan_m", new List<Dictionary<string, object?>>()));
+                if (DetailTables.Count == 0)
+                    DetailTables.Add(("tan_m", new List<Dictionary<string, object?>>()));
 
-                return SubTables[0].Rows;
+                return DetailTables[0].Rows;
             }
         }
 
@@ -189,7 +189,7 @@ namespace NxRebuild.shared {
                 string sql = $@"
                     UPDATE ""{_primaryTableName}""
                     SET ""deleted"" = 1,
-                        ""{UpdateAtCol}"" = @UpdateAt
+                        ""{UpdatedAtCol}"" = @UpdateAt
                     WHERE ""{_idColName}"" = @DataID
                       AND ""{_tenantCodeCol}"" = @TenantCode;
                 ";

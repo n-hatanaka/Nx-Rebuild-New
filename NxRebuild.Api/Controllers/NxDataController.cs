@@ -175,7 +175,7 @@ namespace NxRebuild.Api.Controllers {
                         row[_lockedAtCol] = obj.LockedAt;
 
                     if (!string.IsNullOrWhiteSpace(_updateAtCol))
-                        row[_updateAtCol] = obj.Update_at;
+                        row[_updateAtCol] = obj.UpdatedAt;
 
 
 
@@ -253,7 +253,7 @@ namespace NxRebuild.Api.Controllers {
                 foreach (var obj in mgr.DataList) {
                     // 差分同期モードのときのみ、古いものをスキップ
                     if (!hasCustomQuery && refreshedAt != DateTime.MinValue) {
-                        if (obj.Update_at < refreshedAt && obj.LockedAt < refreshedAt) {
+                        if (obj.UpdatedAt < refreshedAt && obj.LockedAt < refreshedAt) {
                             continue;
                         }
                     }
@@ -733,7 +733,7 @@ namespace NxRebuild.Api.Controllers {
                 return Ok(new NxOperationResult<TKey> {
                     RawData = obj._rawData,
                     NewID = obj.DataID,
-                    UpdateAt = obj.Update_at.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"),
+                    UpdateAt = obj.UpdatedAt.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"),
                     DataBranched = conflictDetected,
                     Message = conflictDetected
                         ? "Conflict detected. Saved as new data."
@@ -844,7 +844,7 @@ namespace NxRebuild.Api.Controllers {
 
             return Ok(new NxOperationResult<TKey> {
                 RawData = dataObj._rawData,
-                UpdateAt = dataObj.Update_at.ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
+                UpdateAt = dataObj.UpdatedAt.ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
             });
         }
     }

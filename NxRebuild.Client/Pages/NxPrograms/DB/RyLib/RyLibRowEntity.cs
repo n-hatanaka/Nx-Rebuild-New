@@ -85,7 +85,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB.RyLib {
 
         // ---------------------------------------------------------
         // 保存: workingRaw を w_Ry_Lib_s へ直接 Upsert する
-        // 基底の SaveAsync は UpdateAtCol(空)へ書き込もうとして失敗するため、この行用に置き換える。
+        // 基底の SaveAsync は UpdatedAtCol(空)へ書き込もうとして失敗するため、この行用に置き換える。
         // id は新規(0以下)のとき、保存時に MAX(id)+1 で採番する。
         // ---------------------------------------------------------
         public override async Task<NxOperationResult<int>> SaveAsync(

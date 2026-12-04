@@ -16,7 +16,7 @@ namespace NxRebuild.shared {
     // [NxObjsMetaData(
     // PrimaryTable = "Zmst",
     // NameCol = "Z_name",
-    // UpdateAtCol = "Update_at",
+    // UpdatedAtCol = "UpdatedAt",
     // LockedByCol = "locked_by",
     // LockedAtCol = "locked_at",
     // IdCol = "LocalCode",
