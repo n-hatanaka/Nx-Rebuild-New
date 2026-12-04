@@ -53,7 +53,7 @@ namespace NxRebuild.shared {
         public string _parentIDColName;//テーブルの親IDカラムのカラム名
         public string _primaryTableName; //データ名等基本データが格納されるテーブル名
         protected string _dataTypeColName;   // テーブルのデータ種別カラムのカラム名
-        public string[] _primaryTblPKList;
+        public string[] _primaryTblPKList;  //プライマリテーブルのPKカラム名リスト
         public string[] _detailTableList;//材料など詳細データが格納されるテーブル名
         public Dictionary<string, string[]> _detailTblPKList;//詳細テーブルのPKカラム名リスト>
         protected string _infoTbl;//_tblNameに加え栄養素などの集計結果が入っているテーブル
@@ -61,7 +61,7 @@ namespace NxRebuild.shared {
         //ワークテーブル名、ワークテーブルを持たない場合は
         //_primaryTableName,_detailTableList
         //と同じ値を設定すること
-        protected string _w_tblName;
+        protected string _w_primarytblName;
         protected string[] _w_detailTblList;
 
         public TKey DataID { get; }
@@ -127,7 +127,7 @@ namespace NxRebuild.shared {
             _idColName = meta.IdCol;
             _parentIDColName = meta.ParentIDCol;
             _infoTbl = meta.InfoTable;
-            _w_tblName = meta.WorkPriTable;
+            _w_primarytblName = meta.WorkPriTable;
             _w_detailTblList = meta.WorkDtlTblList;
         }
 

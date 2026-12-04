@@ -1,8 +1,14 @@
+
+// #define NX_DEBUG_TRACE ←　DebugLocationメソッドでコンソール出力を有効化
+
+using System.Runtime.CompilerServices;
+
 using Dapper;
 
 using System.Data;
 
 using System.Text.Json;
+
 
 namespace NxRebuild.shared {
     public enum NxLocationKind {
@@ -193,6 +199,19 @@ namespace NxRebuild.shared {
 
         public object SelfObjMgr { get; set; }
         public IDbConnection DBcon { get; set; }
+
+
+#if DEBUG
+        //デバッグ時実行されるメソッドと場所を出力する。
+        //有効にするには　#define NX_DEBUG_TRACE　をコメントアウト
+        private void DebugLocation(
+            [CallerMemberName] string method = "") {
+#if NX_DEBUG_TRACE
+            Console.WriteLine(
+                $"{method} {(LocationKind == NxLocationKind.Server ? "SERVER" : "CLIENT")}");
+#endif
+        }
+#endif
 
         //
         public NxLocationKind LocationKind {
@@ -412,6 +431,21 @@ namespace NxRebuild.shared {
         // ---------------------------------------------------------
         protected (string Where, Dictionary<string, object> Param) BuildWhere(
                 IEnumerable<string>? cols = null, string? table = null) {
+#if DEBUG
+
+            // Debug trace + breakpoint point
+            // デバッグ時サーバーだけで止めたい、クライアントだけで止めたいという場合があるので、
+            // ここでブレークポイントを張ると両方で停止することなく目的の場所で実行されるコードとしてトレースできる。
+            // また DebugLocation() により、実行されたメソッド名と実行位置(Server/Client)を
+            // コンソールへ出力する。
+            // その他のメソッドも同様
+
+            if (LocationKind != NxLocationKind.Server) {
+                DebugLocation(); // ← Client用F9
+            } else {
+                DebugLocation(); // ← Server用F9
+            }
+#endif
             var param = new Dictionary<string, object>();
             var pkDict = PrimaryPKDict;
 
@@ -491,7 +525,13 @@ namespace NxRebuild.shared {
         public virtual NxOperationResult<TKey> _Validate(OperationType op, string? arg = null) {
             // ★ BaseDataObj の値をコピーした Validator を生成（循環依存なし）
             var validator = CreateValidator(this, arg);
-
+#if DEBUG
+            if (LocationKind != NxLocationKind.Server) {
+                DebugLocation(); // ← Client用F9
+            } else {
+                DebugLocation(); // ← Server用F9
+            }
+#endif
             try {
                 NxOperationResult<TKey> v = op switch {
                     OperationType.Save =>
@@ -546,6 +586,13 @@ namespace NxRebuild.shared {
         // セットするカラムは一部だけでもよい。正本化は NxTypeMapper に委譲する。
         // ---------------------------------------------------------
         public virtual void _SetProperties(IDictionary<string, object?> record) {
+#if DEBUG
+            if (LocationKind != NxLocationKind.Server) {
+                DebugLocation(); // ← Client用F9
+            } else {
+                DebugLocation(); // ← Server用F9
+            }
+#endif
             // ---------------------------------------------------------
             // ★ NxTypeMapper による「型の正本化」
             //   - JSON の Number(double/long) → 正しい型へ
@@ -644,6 +691,13 @@ namespace NxRebuild.shared {
 
         // テーブルからデータを取得してJSON文字列にする（保存処理中に使用する、トランザクション付き）
         public string TblToJson(TKey id, IDbTransaction tran) {
+#if DEBUG
+            if (LocationKind != NxLocationKind.Server) {
+                DebugLocation(); // ← Client用F9
+            } else {
+                DebugLocation(); // ← Server用F9
+            }
+#endif
             var sqlList = CreateJSONsql();
             var results = new List<object>();
 
@@ -680,7 +734,13 @@ namespace NxRebuild.shared {
 
 
         protected virtual IEnumerable<(string tableName, string sql)> CreateJSONsql() {
-
+#if DEBUG
+            if (LocationKind != NxLocationKind.Server) {
+                DebugLocation(); // ← Client用F9
+            } else {
+                DebugLocation(); // ← Server用F9
+            }
+#endif
             // ★ Primary の WHERE（PrimaryPKDict のキーを使う）
             var (priWhere, _) = BuildWhere();
 
@@ -712,6 +772,13 @@ namespace NxRebuild.shared {
 
 
         public virtual async Task<bool> JsonToTblAsync(string json, IDbTransaction tran) {
+#if DEBUG
+            if (LocationKind != NxLocationKind.Server) {
+                DebugLocation(); // ← Client用F9
+            } else {
+                DebugLocation(); // ← Server用F9
+            }
+#endif
             if (!await _DeleteDetailQueryExecAsync(tran))
                 throw new Exception("JsonToTblAsync ERROR: _DeleteDetailQueryExecAsync failed");
 
@@ -769,6 +836,13 @@ namespace NxRebuild.shared {
 
 
         protected string BuildPrimaryUpsertSql(string tableName, string columns, string values, string updates) {
+#if DEBUG
+            if (LocationKind != NxLocationKind.Server) {
+                DebugLocation(); // ← Client用F9
+            } else {
+                DebugLocation(); // ← Server用F9
+            }
+#endif
             var pkClause = string.Join(", ", _primaryTblPKList.Select(c => $@"""{c}"""));
 
             return $@"
@@ -784,6 +858,13 @@ namespace NxRebuild.shared {
 
 
         protected string BuildDetailUpsertSql(string tableName, string columns, string values, string updates) {
+#if DEBUG
+            if (LocationKind != NxLocationKind.Server) {
+                DebugLocation(); // ← Client用F9
+            } else {
+                DebugLocation(); // ← Server用F9
+            }
+#endif
             var pkCols = _detailTblPKList[tableName];
             var pkClause = string.Join(", ", pkCols.Select(c => $@"""{c}"""));
 
@@ -807,7 +888,13 @@ namespace NxRebuild.shared {
         //Sync や API の世界線では LockStatus をちゃんと返すようにしてある。
         // ---------------------------------------------------------
         public virtual async Task<NxOperationResult<TKey>> DataOpenAsync() {
-
+#if DEBUG
+            if (LocationKind != NxLocationKind.Server) {
+                DebugLocation(); // ← Client用F9
+            } else {
+                DebugLocation(); // ← Server用F9
+            }
+#endif
             try {
                 // ローカル専用ではロック機能を使わない
 
@@ -840,7 +927,13 @@ namespace NxRebuild.shared {
         // Sync や API の世界線では LockStatus をちゃんと返す様にしてある。
         // ---------------------------------------------------------
         public virtual async Task<NxOperationResult<TKey>> DataCloseAsync() {
-
+#if DEBUG
+            if (LocationKind != NxLocationKind.Server) {
+                DebugLocation(); // ← Client用F9
+            } else {
+                DebugLocation(); // ← Server用F9
+            }
+#endif
             try {
                 Opened = false; //編集中フラグをOFF
 
@@ -864,6 +957,13 @@ namespace NxRebuild.shared {
         // BaseDataObjMgrからはこれを呼び出す事
         // ---------------------------------------------------------
         public virtual async Task<bool> _DeleteQueryExecAsync(IDbTransaction transaction, bool softDelete) {
+#if DEBUG
+            if (LocationKind != NxLocationKind.Server) {
+                DebugLocation(); // ← Client用F9
+            } else {
+                DebugLocation(); // ← Server用F9
+            }
+#endif
             if (softDelete) {
                 // ソフトデリート：Primary のみ論理削除
                 return await _SoftDeletePrimaryQueryExecAsync(transaction);
@@ -886,6 +986,13 @@ namespace NxRebuild.shared {
 
 
         protected virtual async Task<bool> _DeletePrimaryQueryExecAsync(IDbTransaction transaction) {
+#if DEBUG
+            if (LocationKind != NxLocationKind.Server) {
+                DebugLocation(); // ← Client用F9
+            } else {
+                DebugLocation(); // ← Server用F9
+            }
+#endif
             try {
                 // ★ PK ＋ FK の WHERE 句
                 var (whereClause, param) = BuildWhere();
@@ -922,6 +1029,13 @@ namespace NxRebuild.shared {
         // クライアント側 では、この論理削除状態を参照して「削除済みデータ」を判定する。
         // 実装時は挙動に注意すること。
         protected virtual async Task<bool> _SoftDeletePrimaryQueryExecAsync(IDbTransaction transaction) {
+#if DEBUG
+            if (LocationKind != NxLocationKind.Server) {
+                DebugLocation(); // ← Client用F9
+            } else {
+                DebugLocation(); // ← Server用F9
+            }
+#endif
             // ★ PK ＋ FK の WHERE 句
             var (whereClause, param) = BuildWhere();
 
@@ -955,6 +1069,13 @@ namespace NxRebuild.shared {
         //保存ロジックは物理削除→インサートの順で実行されるため、
         //ディテールテーブルの削除を行わないっ設計であっても派生先で必ず実装すること
         public virtual async Task<bool> _DeleteDetailQueryExecAsync(IDbTransaction transaction) {
+#if DEBUG
+            if (LocationKind != NxLocationKind.Server) {
+                DebugLocation(); // ← Client用F9
+            } else {
+                DebugLocation(); // ← Server用F9
+            }
+#endif
             // ★ Detail が存在しないなら即終了
             if (_detailTableList == null || _detailTableList.Length == 0)
                 return true;
@@ -984,7 +1105,7 @@ namespace NxRebuild.shared {
         }
 
         // =======================================================
-        // ワークテーブル（_w_tblName および _w_detailTblList）の削除
+        // ワークテーブル（_w_primarytblName および _w_detailTblList）の削除
         // =======================================================
         public virtual async Task<bool> _DeleteWorksAsync(IDbTransaction? transaction = null) {
             try {
@@ -1006,7 +1127,7 @@ namespace NxRebuild.shared {
                     }
                 }
 
-                // 2. メインワークテーブル（_w_tblName）の物理削除
+                // 2. メインワークテーブル（_w_primarytblName）の物理削除
                 if (!string.IsNullOrEmpty(_w_tblName)) {
                     var (priWhereClause, priParam) = BuildWhere(table: _w_tblName);
 
@@ -1026,12 +1147,12 @@ namespace NxRebuild.shared {
         }
 
         // =======================================================
-        // 正本テーブルの内容をワークテーブル（_w_tblName / _w_detailTblList）へ複製・挿入する
+        // 正本テーブルの内容をワークテーブル（_w_primarytblName / _w_detailTblList）へ複製・挿入する
         // _detailTableList / _w_detailTblList の順序は必ず対応していること
         // =======================================================
         public virtual async Task<bool> _InsertWorksAsync(IDbTransaction? transaction = null) {
             try {
-                // 1. メインテーブルの複製（_primaryTableName → _w_tblName）
+                // 1. メインテーブルの複製（_primaryTableName → _w_primarytblName）
                 if (!string.IsNullOrEmpty(_primaryTableName) && !string.IsNullOrEmpty(_w_tblName)) {
                     // PK ＋ FK の WHERE 句を動的生成
                     var (priWhereClause, priParam) = BuildWhere();
@@ -1135,7 +1256,13 @@ namespace NxRebuild.shared {
         // 名前変更の検証メソッド
         // 必要に応じて派生クラスでオーバーライドできるように virtual にしておく
         public virtual async Task<NxOperationResult<TKey>> ReNameAsync(string newName) {
-
+#if DEBUG
+            if (LocationKind != NxLocationKind.Server) {
+                DebugLocation(); // ← Client用F9
+            } else {
+                DebugLocation(); // ← Server用F9
+            }
+#endif
             // 1. バリデーション
             var v = _Validate(OperationType.Rename, newName);
             if (!v.Success)
@@ -1171,6 +1298,13 @@ namespace NxRebuild.shared {
 
         //DBへのデータ名変更を試みる。成功した場合プロパティの値も書き換える
         public virtual async Task<bool> _ReNameQueryExecAsync(string newName, IDbTransaction dbTransaction) {
+#if DEBUG
+            if (LocationKind != NxLocationKind.Server) {
+                DebugLocation(); // ← Client用F9
+            } else {
+                DebugLocation(); // ← Server用F9
+            }
+#endif
             try {
                 var updateAt = DateTime.UtcNow;
 
@@ -1251,12 +1385,19 @@ namespace NxRebuild.shared {
         //   2. ワーク側ディテール（_w_detailTblList）の事前整理・削除
         //      - subTables が渡されている場合：ワーク側の既存データを一度クリアして差し替え
         //      - subTables が null の場合：_w_detailTblList と _detailTableList を比較し、不要なものをワーク側から削除
-        //   3. workingRaw を _w_tblName（メインワークテーブル）へ Upsert 保存
+        //   3. workingRaw を _w_primarytblName（メインワークテーブル）へ Upsert 保存
         //   4. subTables を _w_detailTblList（サブワークテーブル群）へ Upsert 保存
         // =======================================================
         public virtual async Task<NxOperationResult<TKey>> SaveAsync(
                                             Dictionary<string, object?> workingRaw,
                                             List<(string, List<Dictionary<string, object?>>)>? subTables = null) {
+#if DEBUG
+            if (LocationKind != NxLocationKind.Server) {
+                DebugLocation(); // ← Client用F9
+            } else {
+                DebugLocation(); // ← Server用F9
+            }
+#endif
             using var tran = DBcon.BeginTransaction();
 
             try {
@@ -1450,7 +1591,7 @@ namespace NxRebuild.shared {
             List<(string TableName, List<Dictionary<string, object?>> Rows)>? subTables,
             IDbTransaction tran) {
 
-            // 1. メインワークテーブル（_w_tblName）への保存
+            // 1. メインワークテーブル（_w_primarytblName）への保存
             if (!await SaveWorkingPrimaryAsync(workingRaw, tran))
                 return false;
 
@@ -1463,12 +1604,13 @@ namespace NxRebuild.shared {
 
 
         // =======================================================
-        // メインワークテーブル保存（workingRaw → _w_tblName）
+        // メインワークテーブル保存（workingRaw → _w_primarytblName）
         // （競合時は UPDATE、新規時は INSERT の Upsert 処理）
         // =======================================================
         public virtual async Task<bool> SaveWorkingPrimaryAsync(
             Dictionary<string, object?> workingRaw,
             IDbTransaction tran) {
+
             try {
                 // ワーク保存時の更新日時をセット
                 workingRaw[_updateAtCol] = DateTime.UtcNow;
@@ -1591,7 +1733,7 @@ namespace NxRebuild.shared {
         // =======================================================
         public virtual async Task<bool> SaveQueryExec(IDbTransaction transaction) {
             try {
-                // 1. メインテーブルの反映（_w_tblName → _primaryTableName）
+                // 1. メインテーブルの反映（_w_primarytblName → _primaryTableName）
                 if (!string.IsNullOrEmpty(_w_tblName) && !string.IsNullOrEmpty(_primaryTableName)) {
                     // PK ＋ FK の WHERE 句を動的生成
                     var (priWhereClause, priParam) = BuildWhere();
