@@ -11,6 +11,17 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
         HttpClient Http { get; set; }
         CustomAuthStateProvider Auth { get; set; }
 
+        // ★ 分岐保存発生時に、元ID（SendID）側のアイテムを
+        //   マネージャー側で再構築・復元させるための非同期コールバック。
+        //   SyncBaseDataObj が Mgr の具象型に依存（相互参照）しないための疎結合な受け口。
+        Func<TKey, Task>? OnDataBranchedAsync { get; set; }
+
+        // ★ 競合検出時の分岐可否を指定できる保存オーバーロード
+        //   branch = true  : 競合時は分岐保存する（既定）
+        //   branch = false : 競合時は分岐保存せずエラーで返す
+        Task<NxOperationResult<TKey>> SaveNoBranchAsync(
+            Dictionary<string, object?> workingRaw,
+            List<(string, List<Dictionary<string, object?>>)>? subTables = null);
     }
 
 
@@ -29,6 +40,10 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
         public string TenantCodeCol => _dataObj.TenantCodeCol;
         public HttpClient Http { get; set; }
         public CustomAuthStateProvider Auth { get; set; }
+
+        // ★ 分岐保存発生時のコールバック（SyncBaseDataObjMgr での生成時に配線される）
+        public Func<TKey, Task>? OnDataBranchedAsync { get; set; }
+
         public abstract string ApiRoute { get; } //←派生先で設定する事。
         public Guid CurrUsrID {
             get => _dataObj.CurrUsrID;
@@ -210,199 +225,237 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
         //   - CRUDの因果が常に一貫し、保存の信頼性が最大化される。
         // ===============================================================
 
-        public virtual async Task<NxOperationResult<TKey>> SaveAsync(
+        // ★ 既存シグネチャ（IBaseDataObj / 既存呼び出し元互換）：既定で分岐保存あり（branch = true）
+        public virtual Task<NxOperationResult<TKey>> SaveAsync(
                                     Dictionary<string, object?> workingRaw,
+                                    List<(string, List<Dictionary<string, object?>>)>? subTables = null)
+            => SaveCoreAsync(workingRaw, branch: true, subTables: subTables);
+
+        // ★ ブランチ指定オーバーロード：branch を明示渡ししたい場合に使用（subTables は省略可）
+        public virtual Task<NxOperationResult<TKey>> SaveNoBranchAsync(
+                                    Dictionary<string, object?> workingRaw,
+                                    List<(string, List<Dictionary<string, object?>>)>? subTables = null)
+            => SaveCoreAsync(workingRaw, branch: false, subTables: subTables);
+
+        // ★ 保存処理の実体：branch を必須指定とし、subTables を末尾に配置して拡張しやすくする
+        protected virtual async Task<NxOperationResult<TKey>> SaveCoreAsync(
+                                    Dictionary<string, object?> workingRaw,
+                                    bool branch = true,
                                     List<(string, List<Dictionary<string, object?>>)>? subTables = null) {
-            //SyncDataの一時停止
-            using var _pause = await NxSyncControl.For(DBcon).PauseAsync();
-
-            using var tran = DBcon.BeginTransaction();
-
-            bool conflictSaved;
-
+            bool conflictSaved = false;
+            TKey sendId = default!;
             NxOperationResult<TKey>? op = null;
-            try {
 
-                //仮ID採番の前に現在のID（新規なら最小値になっている）を取得しておく
-                var SendID = _dataObj.DataID;
+            // ★ 同期一時停止（PauseAsync）のスコープをブロック化し、
+            //   コミットおよび一時停止解除の「後」にコールバック（オンデマンド同期等）を
+            //   安全に実行できるようにする（Pause 枠内での SyncSlot 取得によるデッドロック防止）。
+            {
+                //SyncDataの一時停止
+                using var _pause = await NxSyncControl.For(DBcon).PauseAsync();
 
-                // ★ 新規ならローカル側で仮ID採番（サーバー側で上書きされる可能性あり）
-                var newID = _dataObj.EnsureIDForSave(tran);
-                _dataObj.DataID = newID;
-                workingRaw[IdColName] = newID;
+                using var tran = DBcon.BeginTransaction();
 
-                // ★ 子テーブル（subTables）にも newID を反映
-                if (subTables != null) {
-                    foreach (var (tblName, rows) in subTables) {
-                        foreach (var row in rows) {
-                            // 子テーブルの FK カラム名は親と同じ IdColName で OK
-                            row[IdColName] = newID;
+                try {
+
+                    //仮ID採番の前に現在のID（新規なら最小値になっている）を取得しておく
+                    sendId = _dataObj.DataID;
+
+                    // ★ 新規ならローカル側で仮ID採番（サーバー側で上書きされる可能性あり）
+                    var newID = _dataObj.EnsureIDForSave(tran);
+                    _dataObj.DataID = newID;
+                    workingRaw[IdColName] = newID;
+
+                    // ★ 子テーブル（subTables）にも newID を反映
+                    if (subTables != null) {
+                        foreach (var (tblName, rows) in subTables) {
+                            foreach (var row in rows) {
+                                // 子テーブルの FK カラム名は親と同じ IdColName で OK
+                                row[IdColName] = newID;
+                            }
                         }
                     }
-                }
 
-                // =======================================================
-                // ▼ ここを新しい差分整理 ＋ ワーク保存の流れに置き換え
-                // =======================================================
+                    // =======================================================
+                    // ▼ ここを新しい差分整理 ＋ ワーク保存の流れに置き換え
+                    // =======================================================
 
-                // 2. 【ワーク側ディテールの差分整理・削除】
-                // subTables != null の場合はワーク側明細を再構築用にクリア、
-                // subTables == null の場合は本テーブル側と比較して不要になったものをワーク側から削除
-                if (!await _dataObj._SyncAndDeleteWorkingDetailsAsync(subTables, tran)) {
-                    tran.Rollback();
-                    return new NxOperationResult<TKey> {
-                        OperationErrorCode = NxOperationErrorCode.DbError,
-                        Message = "ワーク側ディテールデータの整理に失敗しました"
-                    };
-                }
-
-                // 3. 【ワークテーブルへの一括保存（メイン＋サブ）】
-                // ワークテーブルが存在しない場合はここで本テーブルに保存される（ワークテーブルと同じテーブル名の場合）
-                if (!await _dataObj.SaveWorkingAsync(workingRaw, subTables, tran)) {
-                    tran.Rollback();
-                    return new NxOperationResult<TKey> {
-                        OperationErrorCode = NxOperationErrorCode.DbError,
-                        Message = "ローカル保存に失敗しました"
-                    };
-                }
-
-                // 4. 【本テーブル（正本）への保存・反映】
-                // ワークテーブルに確定した内容を、本番の本テーブル（_primaryTableName / _detailTableList）へ書き込む
-                // ただし、ワークテーブルが存在しない設計の場合（本テーブルと同じテーブル名）の場合は保存済なので実行しない
-                if (_dataObj.W_primaryTblName != _dataObj._primaryTableName) {
-
-                    if (!await _dataObj.SaveQueryExec(tran)) {
+                    // 2. 【ワーク側ディテールの差分整理・削除】
+                    // subTables != null の場合はワーク側明細を再構築用にクリア、
+                    // subTables == null の場合は本テーブル側と比較して不要になったものをワーク側から削除
+                    if (!await _dataObj._SyncAndDeleteWorkingDetailsAsync(subTables, tran)) {
                         tran.Rollback();
                         return new NxOperationResult<TKey> {
                             OperationErrorCode = NxOperationErrorCode.DbError,
-                            Message = "本テーブルへの保存に失敗しました"
+                            Message = "ワーク側ディテールデータの整理に失敗しました"
                         };
                     }
-                }
 
-                // =======================================================
+                    // 3. 【ワークテーブルへの一括保存（メイン＋サブ）】
+                    // ワークテーブルが存在しない場合はここで本テーブルに保存される（ワークテーブルと同じテーブル名の場合）
+                    if (!await _dataObj.SaveWorkingAsync(workingRaw, subTables, tran)) {
+                        tran.Rollback();
+                        return new NxOperationResult<TKey> {
+                            OperationErrorCode = NxOperationErrorCode.DbError,
+                            Message = "ローカル保存に失敗しました"
+                        };
+                    }
 
-                // ★ サーバーへ送る JSON を生成（ワークに保存された最新状態から作成）
-                var postJson = _dataObj.TblToJson(newID, tran);
+                    // 4. 【本テーブル（正本）への保存・反映】
+                    // ワークテーブルに確定した内容を、本番の本テーブル（_primaryTableName / _detailTableList）へ書き込む
+                    // ただし、ワークテーブルが存在しない設計の場合（本テーブルと同じテーブル名）の場合は保存済なので実行しない
+                    if (_dataObj.W_primaryTblName != _dataObj._primaryTableName) {
 
-                //クライアント側バリデーション
-                var validResult = _dataObj._Validate(OperationType.Save, postJson);
+                        if (!await _dataObj.SaveQueryExec(tran)) {
+                            tran.Rollback();
+                            return new NxOperationResult<TKey> {
+                                OperationErrorCode = NxOperationErrorCode.DbError,
+                                Message = "本テーブルへの保存に失敗しました"
+                            };
+                        }
+                    }
 
-                if (!validResult.Success) {
-                    tran.Rollback();
-                    return new NxOperationResult<TKey> {
-                        ValidationErrorCode = validResult.ValidationErrorCode,
-                        Message = validResult.Message
-                    };
-                }
+                    // =======================================================
 
-                // ★ サーバーへ送信（HTTP POST）
-                var url = $"{ApiRoute}/Save/{SendID}";
+                    // ★ サーバーへ送る JSON を生成（ワークに保存された最新状態から作成）
+                    var postJson = _dataObj.TblToJson(newID, tran);
 
-                HttpResponseMessage response;
+                    //クライアント側バリデーション
+                    var validResult = _dataObj._Validate(OperationType.Save, postJson);
 
-                response = await Http.PostAsJsonAsync(url, postJson);
+                    if (!validResult.Success) {
+                        tran.Rollback();
+                        return new NxOperationResult<TKey> {
+                            ValidationErrorCode = validResult.ValidationErrorCode,
+                            Message = validResult.Message
+                        };
+                    }
 
-                if (!response.IsSuccessStatusCode) {
-                    tran.Rollback();
-                    if (response.StatusCode == HttpStatusCode.ServiceUnavailable) {
+                    // ★ サーバーへ送信（HTTP POST）
+                    //   branch パラメータをクエリ文字列で付与し、競合時の分岐可否をサーバーへ伝える
+                    var branchQuery = branch ? "true" : "false";
+                    var url = $"{ApiRoute}/Save/{sendId}?branch={branchQuery}";
+
+                    HttpResponseMessage response;
+
+                    response = await Http.PostAsJsonAsync(url, postJson);
+
+                    if (!response.IsSuccessStatusCode) {
+                        tran.Rollback();
+                        if (response.StatusCode == HttpStatusCode.ServiceUnavailable) {
+                            return new NxOperationResult<TKey> {
+                                OperationErrorCode = NxOperationErrorCode.HttpError,
+                                Message = "サーバーへ接続できません"
+                            };
+                        }
+
                         return new NxOperationResult<TKey> {
                             OperationErrorCode = NxOperationErrorCode.HttpError,
-                            Message = "サーバーへ接続できません"
+                            Message = $"HTTPエラー: {response.StatusCode}"
                         };
                     }
 
-                    return new NxOperationResult<TKey> {
-                        OperationErrorCode = NxOperationErrorCode.HttpError,
-                        Message = $"HTTPエラー: {response.StatusCode}"
-                    };
-                }
-
-                try {
-                    // ★ 応答を読む（JSON パース）
-                    op = await response.Content.ReadFromJsonAsync<NxOperationResult<TKey>>();
-                } catch (Exception ex) {
-                    tran.Rollback();
-                    Console.WriteLine("SyncBaseDataObj.SaveAsync RESPONSE PARSE ERROR:");
-                    Console.WriteLine(ex.Message);
-                    tran.Rollback();
-                    return new NxOperationResult<TKey> {
-                        OperationErrorCode = NxOperationErrorCode.ResponseParseError,
-                        Message = $"レスポンス解析エラー: {ex.Message}"
-                    };
-                }
-
-                if (op == null) {
-                    tran.Rollback();
-                    return new NxOperationResult<TKey> {
-                        OperationErrorCode = NxOperationErrorCode.Unknown,
-                        Message = "サーバー応答が空です"
-                    };
-                }
-
-                // ★ API 側でエラーならローカル正史をロールバックして返す
-                if (!op.Success) {
-                    tran.Rollback();
-                    return op;
-                }
-
-                // ------------------------------------------------------
-                // 競合保存の判定
-                // ------------------------------------------------------
-                bool isNewSave =
-                    EqualityComparer<TKey>.Default.Equals(
-                        SendID,
-                        default
-                    );
-
-                conflictSaved =
-                    !isNewSave &&
-                    !EqualityComparer<TKey>.Default.Equals(
-                        op.NewID,
-                        SendID
-                    );
-
-                if (conflictSaved) {
-                    Console.WriteLine(
-                        $"WORLDLINE BRANCHED : {SendID} -> {op.NewID}"
-                    );
-                }
-
-                // ★ Working → Raw 反映（ローカル正史）
-                ApplyWorkingToRaw(workingRaw);
-
-                // ★ サーバー正史の RawData をローカルへ反映
-                if (op.RawData != null) {
-                    await _UpdateDetailIDExec(newID, op.NewID, tran);
-                    await UpdateRawDataToTbl(op.RawData, tran);
-
-                    // =======================================================
-                    // ★ 競合などでIDやデータが変わったため、ワーキングメモリを再構築
-                    // =======================================================
-                    await _dataObj._UpdatePropertiesFromTblAsync(tran); // DBの最新状態をオブジェクトに反映
-
-                    _dataObj.CreateWorkingMemory(workingRaw);          // workingRaw を最新状態で再生成
-                    if (subTables != null) {
-                        _dataObj.CreateWorkingDetailTables(subTables); // subTables も最新状態で再生成
+                    try {
+                        // ★ 応答を読む（JSON パース）
+                        op = await response.Content.ReadFromJsonAsync<NxOperationResult<TKey>>();
+                    } catch (Exception ex) {
+                        tran.Rollback();
+                        Console.WriteLine("SyncBaseDataObj.SaveCoreAsync RESPONSE PARSE ERROR:");
+                        Console.WriteLine(ex.Message);
+                        return new NxOperationResult<TKey> {
+                            OperationErrorCode = NxOperationErrorCode.ResponseParseError,
+                            Message = $"レスポンス解析エラー: {ex.Message}"
+                        };
                     }
+
+                    if (op == null) {
+                        tran.Rollback();
+                        return new NxOperationResult<TKey> {
+                            OperationErrorCode = NxOperationErrorCode.Unknown,
+                            Message = "サーバー応答が空です"
+                        };
+                    }
+
+                    // ★ API 側でエラー（branch=false で競合拒否された場合を含む）なら
+                    //   ローカル正史をロールバックして応答をそのまま返す
+                    if (!op.Success) {
+                        tran.Rollback();
+                        return op;
+                    }
+
+                    // ------------------------------------------------------
+                    // 競合保存の判定
+                    // ------------------------------------------------------
+                    bool isNewSave =
+                        EqualityComparer<TKey>.Default.Equals(
+                            sendId,
+                            default
+                        );
+
+                    conflictSaved =
+                        !isNewSave &&
+                        (op.DataBranched || !EqualityComparer<TKey>.Default.Equals(
+                            op.NewID,
+                            sendId
+                        ));
+
+                    if (conflictSaved) {
+                        Console.WriteLine(
+                            $"WORLDLINE BRANCHED : {sendId} -> {op.NewID}"
+                        );
+                    }
+
+                    // ★ Working → Raw 反映（ローカル正史）
+                    ApplyWorkingToRaw(workingRaw);
+
+                    // ★ サーバー正史の RawData をローカルへ反映
+                    //   ※ 分岐保存（conflictSaved == true）の場合、このオブジェクト自身は
+                    //      「分岐後の新ID（op.NewID）」の正本として更新される。
+                    //      元ID（sendId）側のアイテムは、この後のコールバック（OnDataBranchedAsync）で
+                    //      マネージャー側に再構築・復元させる。
+                    if (op.RawData != null) {
+                        await _UpdateDetailIDExec(newID, op.NewID, tran);
+                        await UpdateRawDataToTbl(op.RawData, tran);
+
+                        // =======================================================
+                        // ★ 競合などでIDやデータが変わったため、ワーキングメモリを再構築
+                        // =======================================================
+                        await _dataObj._UpdatePropertiesFromTblAsync(tran); // DBの最新状態をオブジェクトに反映
+
+                        _dataObj.CreateWorkingMemory(workingRaw);          // workingRaw を最新状態で再生成
+                        if (subTables != null) {
+                            _dataObj.CreateWorkingDetailTables(subTables); // subTables も最新状態で再生成
+                        }
+                    }
+
+                    // ★ コミット（ローカル世界線の確定）
+                    tran.Commit();
+
+                } catch (Exception ex) {
+                    Console.WriteLine("SyncBaseDataObj.SaveCoreAsync ERROR:");
+                    Console.WriteLine(ex.Message);
+                    Console.WriteLine(ex.StackTrace);
+                    tran.Rollback();
+                    return new NxOperationResult<TKey> {
+                        OperationErrorCode = NxOperationErrorCode.ServerException,
+                        Message = $"SaveAsync failed: {ex.Message}"
+                    };
                 }
 
-                // ★ コミット（ローカル世界線の確定）
-                tran.Commit();
+                // ★ サーバー正史のプロパティをオブジェクトに反映
+                await _dataObj._UpdatePropertiesFromTblAsync();
+            } // ← ここで using var _pause が Dispose され、同期一時停止が解除される
 
-            } catch (Exception ex) {
-                Console.WriteLine("SyncBaseDataObj.SaveAsync ERROR:");
-                Console.WriteLine(ex.Message);
-                Console.WriteLine(ex.StackTrace);
-                tran.Rollback();
-                return new NxOperationResult<TKey> {
-                    OperationErrorCode = NxOperationErrorCode.ServerException,
-                    Message = $"SaveAsync failed: {ex.Message}"
-                };
+            // ★ 分岐保存が発生した場合、マネージャー側のコールバックを呼び出して
+            //   元ID（sendId）のアイテムをローカルDB・オブジェクトリストへ作り直す。
+            //   ※ 必ずトランザクション完了・Pause解除の後に呼ぶこと（SyncOnDemandAsync 等との競合回避）
+            if (conflictSaved && OnDataBranchedAsync != null) {
+                try {
+                    await OnDataBranchedAsync(sendId);
+                } catch (Exception ex) {
+                    // 元IDの復元が失敗しても、保存自体は完了しているためログ出力のみに留める
+                    Console.WriteLine($"OnWorldlineBranchedAsync ERROR (sendId={sendId}): {ex.Message}");
+                }
             }
-
-            // ★ サーバー正史のプロパティをオブジェクトに反映
-            await _dataObj._UpdatePropertiesFromTblAsync();
 
             // ★ 正常終了
             return new NxOperationResult<TKey> {
@@ -423,9 +476,9 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
         // 子テーブルの親IDを更新する。DELETEしないのでFKが壊れない。
         // 抽象化は子テーブルが1つの場合のみまで、それ以上はオーバーライドして
         // 子テーブルのアップデートを実装する
-        protected virtual async Task _UpdateDetailIDExec(TKey oldID, TKey newID, IDbTransaction? tran) 
+        protected virtual async Task _UpdateDetailIDExec(TKey oldID, TKey newID, IDbTransaction? tran)
             => await _dataObj._UpdateDetailIDExec(oldID, newID, tran);
-        
+
 
 
 

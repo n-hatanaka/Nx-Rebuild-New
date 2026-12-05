@@ -51,7 +51,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
         //DataChanged のハンドラは、SyncData の枠を持った状態で呼ばれます。
         //ハンドラの中から、PauseAsync() を呼ぶメソッド(保存や削除など)を 
         //await すると、デッドロックします。再描画のような軽い処理だけにしてください。
-        public event Action? DataChanged;　//更新イベント
+        public event Action? DataChanged; //更新イベント
 
         public string primaryTblName => _baseDataObjMgr.primaryTblName;
         public string TenantCodeCol => _baseDataObjMgr.TenantCodeCol;
@@ -98,6 +98,47 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
 
         public virtual IBaseDataObj<TKey>? Get(TKey id) => _baseDataObjMgr.Get(id);
 
+        // =======================================================
+        // ★ TSync ラッパーインスタンスを共通設定＋分岐コールバック付きで生成するヘルパー
+        //    CreateNewFolderAsync / CreateNewDataObj / InitializeAsync のすべてからここを通すことで、
+        //    どの経路で作られたオブジェクトでも分岐保存時に元IDアイテムを復元できるようにする。
+        // =======================================================
+        protected virtual TSync CreateSyncWrapper(TBase baseObj) {
+            var syncObj = new TSync();
+            syncObj.Http = _http;
+            syncObj.Auth = _auth;
+            syncObj._dataObj = baseObj;
+            syncObj.SelfObjMgr = this;
+            syncObj.DBcon = DBcon;
+            syncObj.TenantCode = TenantCode;
+            syncObj.CurrUsrID = CurrentUserID;
+
+            // 分岐保存発生時に元ID（oldId）側のアイテムを作り直すコールバックを配線
+            syncObj.OnDataBranchedAsync = RestoreBranchedSourceAsync;
+            return syncObj;
+        }
+
+        // =======================================================
+        // ★ 分岐保存発生時に、元ID（oldId）側のアイテムを
+        //    ローカルDBおよびマネージャーのリストへ再構築・復元するコールバック本体
+        // =======================================================
+        protected virtual async Task RestoreBranchedSourceAsync(TKey oldId) {
+            if (EqualityComparer<TKey>.Default.Equals(oldId, default))
+                return;
+
+            // 既に元IDのオブジェクトがリストに存在する場合はそのまま更新対象になるため確認のみ
+            var existingOld = _baseDataObjMgr.Get(oldId);
+            if (existingOld != null) {
+                Console.WriteLine($"RestoreBranchedSourceAsync: oldId={oldId} は既にリストに存在します。最新正本で同期します。");
+            } else {
+                Console.WriteLine($"RestoreBranchedSourceAsync: oldId={oldId} のアイテムをサーバー正本から再構築します。");
+            }
+
+            // サーバーから元ID（oldId）の最新正本JSONをオンデマンド取得し、
+            // SyncDataCore 内で TSync 生成（または既存更新）・DB反映・リスト追加・SetParentAll・DataChanged 通知まで一貫実行する。
+            // （もし元IDがサーバー側で他ユーザーにより削除済みだった場合も、SyncDataCore 側の削除検知で適切に処理される）
+            await SyncOnDemandAsync(new[] { oldId });
+        }
 
 
         // =======================================================
@@ -114,15 +155,8 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
                 });
             }
 
-            // 2. 同期用ラッパー（TSync）で包む
-            var syncObj = new TSync();
-            syncObj.Http = _http;
-            syncObj.Auth = _auth;
-            syncObj._dataObj = (TBase)baseObj;
-            syncObj.SelfObjMgr = this;
-            syncObj.DBcon = DBcon;
-            syncObj.TenantCode = TenantCode;
-            syncObj.CurrUsrID = CurrentUserID;
+            // 2. 同期用ラッパー（TSync）で包む（分岐コールバックもここで自動設定）
+            var syncObj = CreateSyncWrapper((TBase)baseObj);
 
             // 3. ワーキングメモリを作って保存を実行
             var workingRaw = new Dictionary<string, object?>();
@@ -130,7 +164,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
 
             if (!string.IsNullOrEmpty(syncObj.NameColName)) {
                 workingRaw[syncObj.NameColName] = folderName;
-                
+
 
                 var result = await syncObj.SaveAsync(workingRaw);
                 if (!result.Success) {
@@ -150,14 +184,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
         //PKが複数ある場合は、オーバーライドしてPKDictで設定する。
         public virtual IBaseDataObj<TKey> CreateNewDataObj(TKey? parentID) {
             var baseObj = _baseDataObjMgr.CreateNewDataObj(parentID);
-            var syncObj = new TSync();
-            syncObj.Http = _http;
-            syncObj.Auth = _auth;
-            syncObj._dataObj = (TBase)baseObj;
-            syncObj.SelfObjMgr = this;
-            syncObj.DBcon = DBcon;
-            syncObj.TenantCode = TenantCode;
-            syncObj.CurrUsrID = CurrentUserID;
+            var syncObj = CreateSyncWrapper((TBase)baseObj);
             //_baseDataObjMgr._dataList.Add(syncObj);//親の登録（Setparent）はまだしない
             return syncObj;
         }
@@ -189,16 +216,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
             var syncList = new List<IBaseDataObj<TKey>>();
 
             foreach (var baseObj in _baseDataObjMgr._dataList) {//ここではDataListで呼び出してはいけない
-
-                var syncObj = new TSync();
-                syncObj.Http = _http;
-                syncObj.Auth = _auth;
-                syncObj._dataObj = (TBase)baseObj;
-                syncObj.SelfObjMgr = this;
-                syncObj.DBcon = DBcon;
-                syncObj.TenantCode = TenantCode;
-                syncObj.CurrUsrID = CurrentUserID;
-
+                var syncObj = CreateSyncWrapper((TBase)baseObj);
                 syncList.Add(syncObj);
             }
 
@@ -299,7 +317,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
                 if (obj.DataType == DataType)
                     obj.DataType = NxDataType.Catalog;
                 _baseDataObjMgr._dataList.Add(obj);
-                
+
             }
 
             SetParentAll();
@@ -367,10 +385,10 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
 
             NxChunkSyncResult<TKey> Result(
                 bool success, string message,
-                bool completed = false, 
+                bool completed = false,
                 bool interrupted = false,
-                int nextPage = -1, 
-                int syncedCount = 0, 
+                int nextPage = -1,
+                int syncedCount = 0,
                 int totalCount = 0) => new() {
                     Success = success,
                     Completed = completed,
@@ -387,7 +405,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
 
             if (_onDemandRequested)
                 return Result(true, "オンデマンド同期要求のためチャンク同期を一時中断しました", interrupted: true);
-       
+
 
             // 一時停止の解除待ちと枠の確保は AcquireSyncSlotAsync がまとめて行う
             // (TryBeginSync を使う SyncData だと、枠が埋まっているときにスキップされてしまう)
@@ -469,14 +487,14 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
         public virtual async Task<NxOperationResult<TKey>> SyncData() {
             return await SyncData(null);
         }
-        
+
         // 2. RecordQuery を受け取れるようにした新しい SyncData（オーバーロード版）
         public virtual async Task<NxOperationResult<TKey>> SyncData(RecordQuery? query) {
             using var slot = NxSyncControl.For(DBcon).TryBeginSync();
             if (slot == null)
-                return new NxOperationResult<TKey> { Message = "操作中のため同期をスキップしました" };  
-        
-            return await SyncDataCore(query);     
+                return new NxOperationResult<TKey> { Message = "操作中のため同期をスキップしました" };
+
+            return await SyncDataCore(query);
         }
 
         // 3. Core 側の処理でクエリをシリアライズ、あるいは URL/クエリパラメータとしてサーバーに投げる
@@ -503,16 +521,16 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
             }
 
             HttpResponseMessage response = await _http.GetAsync(url);
-        
+
             if (!response.IsSuccessStatusCode) {
                 return new NxOperationResult<TKey> {
                     OperationErrorCode = NxOperationErrorCode.HttpError,
                     Message = $"HTTPエラー: {response.StatusCode}"
                 };
             }
-        
+
             NxOperationResult<TKey>? syncResult;
-        
+
             try {
                 syncResult = await response.Content.ReadFromJsonAsync<NxOperationResult<TKey>>();
             } catch (Exception ex) {
@@ -521,7 +539,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
                     Message = $"レスポンス解析エラー: {ex.Message}"
                 };
             }
-        
+
             if (syncResult == null) {
                 return new NxOperationResult<TKey> {
                     OperationErrorCode = NxOperationErrorCode.Unknown,
@@ -550,7 +568,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
                         target.DataID = item.DataId;
                         await target.JsonToTblAsync(item.Data, tran);
 
-                        if(target.DataType != DataType) 
+                        if (target.DataType != DataType)
                             target.DataType = DataType;
 
                         //ここは InsertNewDataItem にしないでください
@@ -596,9 +614,9 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
 
 
             try {
-                _syncRefreshedAtUtc = syncResult.RefreshedAt;               
-                DataChanged?.Invoke(); 
-            } catch (Exception ex) { 
+                _syncRefreshedAtUtc = syncResult.RefreshedAt;
+                DataChanged?.Invoke();
+            } catch (Exception ex) {
                 return new NxOperationResult<TKey> {
                     OperationErrorCode = NxOperationErrorCode.Unknown,
                     Message = $"DataChanged handler ERROR: {ex.Message}"
@@ -699,7 +717,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
 
 
 
-        protected virtual async Task<bool> _DeleteDataObjFromListAsync(TKey dataID, bool softDelete = false,IDbTransaction tran = null) {
+        protected virtual async Task<bool> _DeleteDataObjFromListAsync(TKey dataID, bool softDelete = false, IDbTransaction tran = null) {
             return await _baseDataObjMgr._DeleteDataObjFromListAsync(dataID, softDelete, tran);
         }
 
@@ -756,8 +774,8 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
                 if (!receiveResult.Success) {
                     return receiveResult;
                 }
-                             
-                
+
+
 
                 // =====================================
                 // Managerへ登録、親子関係設定

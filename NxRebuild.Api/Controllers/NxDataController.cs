@@ -64,7 +64,7 @@ namespace NxRebuild.Api.Controllers {
             _parentIdCol = meta.ParentIDCol;
             _priTblPkColList = meta.PriTblPKColList;
             _dataTypeCol = meta.DataTypeCol;
-            
+
         }
 
         protected NpgsqlConnection CreateConnection() {
@@ -205,13 +205,12 @@ namespace NxRebuild.Api.Controllers {
 
         [HttpGet("sync/{refreshedAt}")]
         public virtual async Task<IActionResult> SyncAll(
-            DateTime refreshedAt, 
+            DateTime refreshedAt,
             [FromQuery] RecordQuery? query = null,
-            [FromQuery] string? ids = null) 
-        {
+            [FromQuery] string? ids = null) {
             try {
-                var syncedAt = DateTime.UtcNow;   
-                
+                var syncedAt = DateTime.UtcNow;
+
                 // query が渡されていない場合は新規インスタンスを作成
                 var q = query ?? new RecordQuery();
 
@@ -227,7 +226,7 @@ namespace NxRebuild.Api.Controllers {
 
                 // ★ Recordクエリの条件（And/Or/TargetIds/Keyword）が空かどうかを判定
                 bool hasCustomQuery = q.And.Count > 0 || q.Or.Count > 0 || q.TargetIds.Count > 0 || !string.IsNullOrEmpty(q.Keyword);
-        
+
                 if (!hasCustomQuery && refreshedAt > DateTime.MinValue) {
                     // Recordクエリが空なので、refreshedAt による差分同期条件を有効化する
                     q.Or.Add(new Condition {
@@ -235,7 +234,7 @@ namespace NxRebuild.Api.Controllers {
                         Operator = ">=",
                         Value = refreshedAt
                     });
-        
+
                     q.Or.Add(new Condition {
                         Column = _lockedAtCol,
                         Operator = ">=",
@@ -243,13 +242,13 @@ namespace NxRebuild.Api.Controllers {
                     });
 
                 }
-        
+
                 // DataObjMgr を生成（ここで q が渡され、DBから条件に合ったデータおよび TotalCount が取得される）
                 await CreateObjMgrAsync(q);
                 var mgr = _dataObjMgr;
-        
+
                 var items = new List<SyncItem<TKey>>();
-        
+
                 foreach (var obj in mgr.DataList) {
                     // 差分同期モードのときのみ、古いものをスキップ
                     if (!hasCustomQuery && refreshedAt != DateTime.MinValue) {
@@ -257,7 +256,7 @@ namespace NxRebuild.Api.Controllers {
                             continue;
                         }
                     }
-        
+
                     string json;
                     try {
                         json = obj.TblToJson();
@@ -269,7 +268,7 @@ namespace NxRebuild.Api.Controllers {
                             Message = $"TblToJson failed: {ex.Message}"
                         });
                     }
-        
+
                     items.Add(new SyncItem<TKey> {
                         DataId = obj.DataID,
                         Data = json
@@ -379,14 +378,12 @@ namespace NxRebuild.Api.Controllers {
                         var dataObj = (BaseDataObj<TKey>)_dataObjMgr.Get(dataId);
 
                         if (dataObj == null) {
-                            failedIds.Add(dataId);
                             Fail(dataId, NxValidationErrorCode.None, NxOperationErrorCode.Unknown, "対象が見つかりません"); continue; ;
                         }
 
                         //  _Validate
                         var v = dataObj._Validate(OperationType.Delete);
                         if (!v.Success) {
-                            failedIds.Add(dataId);
                             Fail(dataId, v.ValidationErrorCode, NxOperationErrorCode.None, v.Message); continue; ;
                         }
 
@@ -395,7 +392,6 @@ namespace NxRebuild.Api.Controllers {
 
                         //　ロック確認
                         if (!lockst.CanEdit || lockst.Result != LockResult.Success) {
-                            failedIds.Add(dataId);
                             Fail(dataId, NxValidationErrorCode.LockedByOther, NxOperationErrorCode.None, "他のユーザーが編集中です"); continue; ;
                         }
 
@@ -410,7 +406,6 @@ namespace NxRebuild.Api.Controllers {
                             // ロック解除（失敗時は必ず）
                             await dataObj._SetUnLockAsync();
 
-                            failedIds.Add(dataObj.DataID);
 
                             Fail(dataObj.DataID, deleted.ValidationErrorCode, deleted.OperationErrorCode, deleted.Message); continue;
                         }
@@ -418,7 +413,6 @@ namespace NxRebuild.Api.Controllers {
                         // 削除成功したらレコードは存在しないかソフトデリートでもロック解除は必要ない
                     } catch (Exception ex) {
                         // ★ 個別データの削除処理で例外が起きた場合
-                        failedIds.Add(dataId);
 
                         // ロックが残っている可能性があるので安全に解除を試みる
                         try {
@@ -576,6 +570,43 @@ namespace NxRebuild.Api.Controllers {
             }
         }
 
+        // -------------------------------------------------------
+        // 保存時に「別データとして分岐保存するか」を判定する。
+        // 既存データに対する保存でのみ呼ばれる（新規保存では呼ばれない）。
+        // 呼び出し前に lockst.HasError は弾いてあるので、ここは「競合かどうか」だけを判断する。
+        //
+        // 既定: 自分が保存できる状態でない（他ユーザーが編集中・更新済み）、
+        //       またはレコードが既に存在しない場合は分岐する。
+        // 更新時刻の比較など、システム固有の判定が必要なら継承先で override する。
+        // -------------------------------------------------------
+        protected virtual bool ShouldBranchOnSave(
+                                        BaseDataObj<TKey> existing,
+                                        LockStatus lockst,
+                                        List<TableJson> workingRaw) {
+            return !lockst.Exists || !lockst.CanSave;
+        }
+
+        // この保存で分岐保存が行われたか。BeforeSaveProcess / AfterSaveProcess から参照できる。
+        // （コントローラーはリクエストごとに生成されるので、フィールド相当で安全）
+        protected bool SaveBranched { get; private set; }
+
+        private static bool TryReadKey(object? v, out TKey key) {
+            key = default!;
+            var s = v?.ToString();
+            if (string.IsNullOrWhiteSpace(s)) return false;
+
+            var keyType = Nullable.GetUnderlyingType(typeof(TKey)) ?? typeof(TKey);
+            try {
+                object o = keyType == typeof(Guid)
+                    ? Guid.Parse(s)
+                    : Convert.ChangeType(s, keyType, System.Globalization.CultureInfo.InvariantCulture);
+                key = (TKey)o;
+                return true;
+            } catch {
+                return false;
+            }
+        }
+
         // =======================================================
         // サーバー側保存処理を行う
         // Nxでは複数ユーザーによる単一データに対する同時編集を許可しないため、
@@ -589,128 +620,188 @@ namespace NxRebuild.Api.Controllers {
         // この中でトランザクションを使用する場合は、引数の tran を使用してください。
         // =======================================================
         [HttpPost("Save/{dataId}")]
-        public virtual async Task<IActionResult> SaveAsync(TKey? dataId, [FromBody] string ReceiveJson) {
-            var q = new RecordQuery();
-            q.TargetIds = new List<object> { dataId ?? default };
-
-            await CreateObjMgrAsync(q);
-
-            // 既存 or 新規オブジェクト取得
-            var obj = (BaseDataObj<TKey>)(_dataObjMgr.Get(dataId)
-                      ?? _dataObjMgr.CreateNewDataObj(default));
-
-            // _Validate を通す
-            var v = obj._Validate(OperationType.Save, ReceiveJson);
-
-            if (!v.Success)
-                return BadRequest(v);
-
-            //var lockst = await obj._SetLockAsync();
-            //if (!lockst.CanSave) {
-            //    return BadRequest(new NxOperationResult<TKey> {
-            //        OperationErrorCode = NxOperationErrorCode.ServerException,
-            //        Message = "Lock failed"
-            //    });
-            //}
-
-
-            // ------------------------------------------------------
-            // 競合検出フラグ
-            //
-            // Nxでは編集内容を失わせない。
-            // 保存時に他ユーザーによる更新を検出した場合は
-            // 別データとして新規データ化する。
-            // ------------------------------------------------------
-            bool conflictDetected = false;
-
-            var lockst = await obj._SetLockAsync();
-
-            if (!lockst.CanSave) {
-                conflictDetected = true;
-            }
-
-
-            using var tran = _db.BeginTransaction();
-
-            var SaveJson = ReceiveJson;
-
-            // ★ JSON を Dictionary に変換
-            var workingRaw = JsonSerializer.Deserialize<List<TableJson>>(SaveJson);
-
-            var Table = workingRaw.First(t => t.Table == this._primaryTableName);
+        // branch = true : 競合時は別データとして分岐保存する（既定・従来動作）
+        // branch = false: 競合時は保存せずエラーで返す（既存データも上書きしない）
+        //                 例) POST Save/{dataId}?branch=false
+        public virtual async Task<IActionResult> SaveAsync(
+                                        TKey? dataId,
+                                        [FromBody] string ReceiveJson,
+                                        [FromQuery] bool branch = true) {
+            SaveBranched = false;
 
             try {
-                var Row = Table.Rows.First();
+                // ------------------------------------------------------
+                // ① 受信JSONを最初に解釈する（ロック・トランザクションの前に弾く）
+                // ------------------------------------------------------
+                List<TableJson>? workingRaw;
+                try {
+                    workingRaw = JsonSerializer.Deserialize<List<TableJson>>(ReceiveJson);
+                } catch (JsonException ex) {
+                    return BadRequest(new NxOperationResult<TKey> {
+                        OperationErrorCode = NxOperationErrorCode.ServerException,
+                        Message = $"保存データのJSONが不正です: {ex.Message}"
+                    });
+                }
 
-                //Guidだった場合は新規採番を行わないようにクライアントで生成されたIDを持たせる
-                if (typeof(TKey) == typeof(Guid)) {
-                    obj.DataID = (TKey)(object)Guid.Parse(Row[obj.IdColName].ToString()!);
+                var primaryTable = workingRaw?.FirstOrDefault(t => t.Table == _primaryTableName);
+                var primaryRow = primaryTable?.Rows?.FirstOrDefault();
+                if (workingRaw == null || primaryTable == null || primaryRow == null) {
+                    return BadRequest(new NxOperationResult<TKey> {
+                        OperationErrorCode = NxOperationErrorCode.ServerException,
+                        Message = $"保存データに {_primaryTableName} の行がありません"
+                    });
                 }
 
                 // ------------------------------------------------------
-                // 新規保存または競合保存時は新規採番
-                //
-                // 競合時は既存データを上書きせず、
-                // 別世界線として保存する。
+                // ② 既存 or 新規オブジェクト取得
                 // ------------------------------------------------------
-                if (
-                    conflictDetected ||
-                    EqualityComparer<TKey>.Default.Equals(obj.DataID, default)
-                ) {
+                var q = new RecordQuery();
+                q.TargetIds = new List<object> { dataId ?? default };
+
+                await CreateObjMgrAsync(q);
+
+                var existing = (BaseDataObj<TKey>?)_dataObjMgr.Get(dataId);
+                var isNew = existing == null;
+                var obj = existing ?? (BaseDataObj<TKey>)_dataObjMgr.CreateNewDataObj(default);
+
+                // ③ _Validate を通す
+                var v = obj._Validate(OperationType.Save, ReceiveJson);
+                if (!v.Success)
+                    return BadRequest(v);
+
+                // ------------------------------------------------------
+                // ④ JSON内のIDを読む
+                //    ・Guid はクライアント発行のIDを使うので必須
+                //    ・既存データ保存では、ロックした対象(dataId)と
+                //      書き込み先(JSON内のID)が食い違う保存を拒否する
+                // ------------------------------------------------------
+                TKey rowId = default!;
+                var hasRowId = primaryRow.TryGetValue(obj.IdColName, out var rowIdRaw)
+                               && TryReadKey(rowIdRaw, out rowId);
+
+                if (typeof(TKey) == typeof(Guid) && !hasRowId) {
+                    return BadRequest(new NxOperationResult<TKey> {
+                        OperationErrorCode = NxOperationErrorCode.ServerException,
+                        Message = "保存データのIDを読み取れません"
+                    });
+                }
+
+                if (!isNew && (!hasRowId || !EqualityComparer<TKey>.Default.Equals(rowId, obj.DataID))) {
+                    return BadRequest(new NxOperationResult<TKey> {
+                        OperationErrorCode = NxOperationErrorCode.ServerException,
+                        Message = "保存データのIDが対象データと一致しません"
+                    });
+                }
+
+                // ------------------------------------------------------
+                // ⑤ ロック要求 → 分岐判定
+                //
+                // Nxでは編集内容を失わせない。
+                // 既存データの保存で競合を検出したら、既存データを上書きせず
+                // 別データ（別世界線）として新規保存する。
+                //
+                //  ・新規データは競合しようがないので判定しない
+                //  ・ロック処理のエラー(HasError)は競合ではないので分岐せずエラーで返す
+                //  ・競合かどうかの判定は ShouldBranchOnSave（override可）
+                // ------------------------------------------------------
+                var lockst = await obj._SetLockAsync();
+
+                if (!isNew) {
+                    if (lockst.HasError) {
+                        return BadRequest(new NxOperationResult<TKey> {
+                            OperationErrorCode = NxOperationErrorCode.ServerException,
+                            LockStatus = lockst,
+                            Message = lockst.ErrorMessage
+                        });
+                    }
+
+                    SaveBranched = ShouldBranchOnSave(obj, lockst, workingRaw);
+
+                    // 分岐が禁止されている呼び出しでは、競合時に何も書かずに返す
+                    if (SaveBranched && !branch) {
+                        return BadRequest(new NxOperationResult<TKey> {
+                            ValidationErrorCode = NxValidationErrorCode.LockedByOther,
+                            LockStatus = lockst,
+                            Message = "競合を検出しましたが、分岐保存が許可されていないため保存しませんでした"
+                        });
+                    }
+                }
+
+                if (SaveBranched) {
+                    // 元データの状態（_rawData・ロック情報など）を引きずらないよう、
+                    // 既存 obj は使わず新規オブジェクトに切り替える。
+                    // 以降は「新規保存」と同じ経路を通る。
+                    obj = (BaseDataObj<TKey>)_dataObjMgr.CreateNewDataObj(default);
+
+                    //ブランチ時のIDの流れ
+                    //SaveBranched が true なら obj を新規オブジェクトに作り直す。
+                    //直した箇所は、Guid の新規保存（非分岐）のときだけ、クライアント発行のIDを
+                    //obj.DataID に入れる。
+                    //次の採番ブロックは SaveBranched || DataID が未設定 で入る。
+                    //分岐時は必ず通り、EnsureIDForSave で新IDを取り、obj.DataID
+                    //と主テーブル行のID列をその新IDに書き換える。
+
+                    //ディテールテーブルのID：
+                    //コントローラーでは、書き換えず。JsonToTblAsync が明細行を書くとき、
+                    //PK のうちテナントと親ID列を obj._rawData の値で上書きします。
+                    //この値が上の採番で決まった新IDなので、丸ごと飛んでくるJSONの明細行に
+                    //元のIDが入っていても、新IDで保存される。
+                }
+
+                // Guidの新規保存は、クライアントで生成されたIDをそのまま使う。
+                // 分岐保存では元データと同じIDを使えないので、ここでは設定せず、
+                // 下の新規採番で必ず新しいIDに差し替える。
+                if (typeof(TKey) == typeof(Guid) && !SaveBranched)
+                    obj.DataID = rowId;
+
+                // 未コミットのまま抜ければ Dispose で自動ロールバックされる
+                using var tran = _db.BeginTransaction();
+
+                // ------------------------------------------------------
+                // ⑥ 新規保存または分岐保存時は新規採番
+                // ------------------------------------------------------
+                if (SaveBranched || EqualityComparer<TKey>.Default.Equals(obj.DataID, default)) {
                     var realID = EnsureIDForSave(obj, tran);
 
                     obj.DataID = realID;
 
                     // 親テーブル
-                    Row[obj.IdColName] = realID;
+                    primaryRow[obj.IdColName] = realID;
 
-                    // 子テーブルFK更新
-                    foreach (var tbl in workingRaw.Where(t => t.Table != this._primaryTableName)) {
-                        foreach (var row in tbl.Rows) {
-                            row[obj.IdColName] = realID;
-                        }
-                    }
+                    // 明細テーブルの親ID(FK)は、JsonToTblAsync が obj の値(=この realID)で
+                    // PK列を上書きするので、ここでは書き換えない
+                    // （明細PKに テナント・IdCol が含まれる前提。分岐保存でも同じ）
                 }
 
                 // テナントは認証済みの値を全テーブル・全行に強制（新規/既存、int/Guid 共通）
                 foreach (var tbl in workingRaw)
-                    foreach (var row in tbl.Rows)
-                        row[_tenantCodeCol] = _tenantCode;
+                    foreach (var r in tbl.Rows)
+                        r[_tenantCodeCol] = _tenantCode;
 
-
-                if (!await obj._DeleteDetailQueryExecAsync(tran)) {
-                    tran.Rollback();
-                    return BadRequest(new NxOperationResult<TKey> {
-                        OperationErrorCode = NxOperationErrorCode.DbError,
-                        Message = "既存データの削除に失敗しました"
-                    });
-                }
+                // 既存明細の削除は JsonToTblAsync の先頭で行われるので、ここでは呼ばない
 
                 // テーブル書き込み前フック
                 var beforeSaveResult = await BeforeSaveProcess(obj, workingRaw, tran);
                 if (!beforeSaveResult.Success) {
-                    tran.Rollback();
                     return BadRequest(beforeSaveResult);
                 }
 
-                var UpdateAtsrv = DateTime.UtcNow;//.ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
-                Row[_updatedAtCol] = UpdateAtsrv;
-                SaveJson = JsonSerializer.Serialize(workingRaw);
+                primaryRow[_updatedAtCol] = DateTime.UtcNow;
+                var saveJson = JsonSerializer.Serialize(workingRaw);
 
                 // 保存処理へ
-                if (!await obj.JsonToTblAsync(SaveJson, tran)) {
-                    tran.Rollback();
+                if (!await obj.JsonToTblAsync(saveJson, tran)) {
                     return BadRequest(new NxOperationResult<TKey> {
                         OperationErrorCode = NxOperationErrorCode.DbError,
                         Message = "JsonToTbl failed"
                     });
                 }
 
-                // ★ ロック情報が JSON で更新されてしまうので再設定
+                // ★ ロックの延命。新規行・分岐行にはここで初めてロックが付く
+                //   （既存行のロック列は、サーバー側の JsonToTblAsync では更新されない）
                 lockst = await obj._ReWriteLockInfoAsync(tran, null, null);   // DBへ書いて延命
-                
+
                 if (lockst.HasError || lockst.IsLocked) {
-                    tran.Rollback();
                     return BadRequest(new NxOperationResult<TKey> {
                         ValidationErrorCode = NxValidationErrorCode.LockedByOther,
                         LockStatus = lockst,
@@ -721,26 +812,24 @@ namespace NxRebuild.Api.Controllers {
                 // ★ テーブル書き込み後フック
                 var afterSaveResult = await AfterSaveProcess(obj, workingRaw, tran);
                 if (!afterSaveResult.Success) {
-                    tran.Rollback();
                     return BadRequest(afterSaveResult);
                 }
 
                 tran.Commit();
 
-                // ★ DB → オブジェクトへ最新値を反映
-                await obj._UpdatePropertiesFromTblAsync();
-
+                // obj の最新値は JsonToTblAsync 内（同一トランザクション）で反映済み。
+                // ロック情報は _ReWriteLockInfoAsync が反映済み。
+                // コミット後に再取得はしない。
                 return Ok(new NxOperationResult<TKey> {
                     RawData = obj._rawData,
                     NewID = obj.DataID,
                     UpdateAt = obj.UpdatedAt.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"),
-                    DataBranched = conflictDetected,
-                    Message = conflictDetected
+                    DataBranched = SaveBranched,
+                    Message = SaveBranched
                         ? "Conflict detected. Saved as new data."
                         : "Save completed"
                 });
             } catch (Exception ex) {
-                tran.Rollback();
                 return BadRequest(new NxOperationResult<TKey> {
                     OperationErrorCode = NxOperationErrorCode.ServerException,
                     Message = ex.Message

@@ -1,178 +1,284 @@
-```markdown
-# Nx Architecture Server Controller Specification (NxDataController)
+# Nx Architecture Server Controller Specification (`NxDataController`)
 
-## 1. Overview and Design Policy
+## 1. Overview and Design Principles
 
-`NxDataController<T, TKey>` is a base abstract controller that provides common server-side infrastructure for data CRUD, lock control, and synchronization data delivery.
+`NxDataController<T, TKey>` is the abstract base controller serving as the common server-side foundation for data CRUD, lock control, and synchronized data delivery.
 
-* **Symmetry with Client Sync Wrappers**
-  * Just like the client-side Sync wrappers, it executes operations using `BaseDataObj<TKey>` and server-side managers (`IsrvBaseDataObjMgr<T, TKey>`)
+* **Symmetry with Client-Side Sync Wrappers**
+* Just like the client-side Sync wrappers, it executes operations using `BaseDataObj<TKey>` and the server-side manager (`IsrvBaseDataObjMgr<T, TKey>`)
+
+
 * **Entity-Agnostic Common Pipeline**
-  * Because all endpoints operate based on metadata attributes (`NxObjsMetaDataAttribute`), every entity performs server-side CRUD under the same structure, validation, locking, and transaction control
+* All endpoints operate based on metadata attributes (`NxObjsMetaDataAttribute`), performing server-side CRUD with identical structure, validation, locking, and transaction control across every entity
+
+
 * **Localized Extension via Hooks**
-  * Concrete controllers do not need to implement basic CRUD logic. You only override `protected virtual` hooks when entity-specific business requirements exist
-* **Enforcement of Authentication and Tenant Boundaries, and Handling of Authentication Infrastructure**
-  * `[Authorize]` is applied across the controller, and tenant context (`_tenantCode`) and user context (`_userID`) resolved per request are enforced across data rows
-  * For evaluation, testing, or standard setups, you can use the standard authentication infrastructure provided by `NxRebuild` as is. When integrating into an enterprise system, use the enterprise's own authentication infrastructure and adapt the authentication resolution point on the abstract class (`NxDataController`)—where `_tenantCode` and `_userID` are resolved and set—so `tenant_code` and `user_id` can be retrieved from it
+* Concrete controllers do not need to implement core CRUD logic. Override the provided `protected virtual` hook methods only when entity-specific business rules or branching logic are required
+
+
+* **Authentication / Tenant Boundary Enforcement and Auth Provider Integration**
+* `[Authorize]` is applied across the entire controller, enforcing the per-request resolved tenant (`_tenantCode`) and user (`_userID`) onto all data rows
+* For evaluation or standard setups, `NxRebuild`'s built-in authentication (`UserManager<ApplicationUser>`) works out of the box. When integrating into an enterprise system, use the enterprise's own authentication infrastructure and adapt the authentication resolution entry point in the abstract class (`NxDataController`, e.g., `SetUserInfo()`) to extract and populate `tenant_code` and `user_id`
+
+
+
+
 
 ---
 
 ## 2. Common Initialization Pipeline (`CreateObjMgrAsync`)
 
-Each endpoint calls `CreateObjMgrAsync(RecordQuery query)` before executing core logic to build the per-request execution context.
+Every endpoint must call `CreateObjMgrAsync(RecordQuery query)` before executing core logic to construct the per-request execution context.
 
-1. **Resolve User and Tenant Information (`SetUserInfo` / Auth Resolution Point)**: Retrieves the logged-in `user_id` and `tenant_code`—from the standard `NxRebuild` authentication infrastructure during evaluation/standard setups, or from the adapted resolution point when integrated into an enterprise system—and sets `_userID` and `_tenantCode` so both the controller and the server-side manager (via `CreateMgrInstance`) can reference them
-2. **Ensure Database Connection (`EnsureConnection`)**: Opens a request-scoped `NpgsqlConnection` and registers it with `HttpContext.Response.RegisterForDispose` so it is disposed (returned to the pool) when the response ends
-3. **Initialize Schema and Type Mapper (`InitializeNxApi`)**: Retrieves the latest schema from `NxSchemaCache` and sets the `NxTypeMapper` reference
-4. **Instantiate and Initialize Manager**: Creates an `IsrvBaseDataObjMgr<T, TKey>` via `CreateMgrInstance(uid)` implemented by the concrete class, and loads target data via `InitializeAsync(query)`
+1. **Resolve User and Tenant Info (`SetUserInfo`)**: Retrieve the logged-in `user_id` and `tenant_code` from `NxRebuild`'s standard authentication provider during testing—or from the adapted authentication resolver in enterprise deployments—and set `_userID` and `_tenantCode` (making them accessible to both the controller and the server-side manager via `CreateMgrInstance`)
+2. **Acquire Database Connection (`EnsureConnection`)**: Open a dedicated `NpgsqlConnection` for the request and register it with `HttpContext.Response.RegisterForDispose` for automatic disposal (connection pool return) when the response finishes
+3. **Initialize Schema and Type Mapper (`InitializeNxApi`)**: Retrieve the latest schema from `NxSchemaCache` and set the `NxTypeMapper` reference
+4. **Instantiate and Initialize Manager**: Instantiate `IsrvBaseDataObjMgr<T, TKey>` via the concrete class's `CreateMgrInstance(uid)` implementation and load target records via `InitializeAsync(query)`
+
+
 
 ---
 
 ## 3. Mapping Between Sync Wrapper Methods and API Endpoints
 
-Client-side Sync wrapper methods correspond functionally to `NxDataController` endpoints as follows:
+Client-side Sync wrappers and `NxDataController` endpoints map directly by functional unit.
 
-| Client Sync Wrapper | Server API Endpoint | Primary Role |
-| :--- | :--- | :--- |
-| `LoadCatalog`, etc. | `GET catalog` | Retrieves lightweight catalog data for list and tree display |
-| `SyncData` / `SyncPageAsync` / `SyncAllChunksAsync` / `SyncOnDemandAsync` | `GET sync/{refreshedAt}` | Synchronizes authoritative JSON via delta sync, filtered queries, paging, or target IDs |
-| `DataOpenAsync` | `POST DataOpenLatest` | Acquires an edit lock and retrieves the latest authoritative JSON |
-| `SaveAsync` | `POST Save/{dataId}` | Performs validation, conflict detection/branching ID allocation, DB save, lock retention, and result return |
-| `ReNameAsync` | `POST ReName/{dataId}/{newName}` | Performs rename validation, lock check, DB update, lock release, and result return |
-| `DeleteDataAsync` | `POST Delete` | Performs per-ID validation, locking, and transactional deletion across multiple IDs |
-| `SetLockAsync` / `SetUnLockAsync` / `DataCloseAsync` | `POST SetLockStatus` | Explicitly acquires or releases locks
+| Sync Wrapper (Client) | API Endpoint (Server) | Primary Responsibility |
+| --- | --- | --- |
+| `LoadCatalog`, etc. | `GET catalog` | Fetch lightweight catalog metadata for list and tree rendering |
+| `SyncData` / `SyncPageAsync` / `SyncAllChunksAsync` / `SyncOnDemandAsync` | `GET sync/{refreshedAt}` | Synchronize canonical JSON via delta sync, query filters, paging, or target IDs |
+| `DataOpenAsync` | `POST DataOpenLatest` | Acquire an edit lock and fetch the latest canonical JSON when opening for edit |
+| `SaveAsync` | `POST Save/{dataId}?branch={bool}` | Validate, check locks/conflicts, branch-save if needed, extend lock, and return result |
+| `ReNameAsync` | `POST ReName/{dataId}/{newName}` | Validate rename, verify lock, update DB, release lock, and return result |
+| `DeleteDataAsync` | `POST Delete` | Perform per-ID validation, locking, and transactional deletion for multiple IDs |
+| `SetLockAsync` / `SetUnLockAsync` / `DataCloseAsync` | `POST SetLockStatus` | Explicitly acquire or release a lock
+
+ |
 
 ---
 
 ## 4. Detailed Endpoint Specifications
 
 ### 4.1 Catalog Retrieval: `GET catalog`
-Returns only minimal metadata columns lightweightly so the client can build data lists or hierarchies before full synchronization completes.
 
-* **Query Construction**: Converts `RecordQuery` and comma-separated `ids` (when provided) into `q.TargetIds` and runs `CreateObjMgrAsync(q)`
-* **Returned Columns**: Primary key columns (`_priTblPkColList`), parent ID (`_parentIdCol`), data name (`_nameColName`), data type (`_dataTypeCol`), locked timestamp (`_lockedAtCol`), and updated timestamp (`_updateAtCol`)
-* **Extension Point**: Override `AddCatalogColumns(obj, row)` to append entity-specific columns to catalog rows
+Returns minimal metadata columns so the client can build list views and hierarchical trees before full synchronization completes.
+
+* **Query Construction**: Converts `RecordQuery` and comma-separated `ids` (if provided) into `q.TargetIds` and runs `CreateObjMgrAsync(q)`
+* **Returned Columns**: Primary key columns (`_priTblPkColList`), parent ID (`_parentIdCol`), data name (`_nameColName`), data type (`_dataTypeCol`), lock timestamp (`_lockedAtCol`), and updated timestamp (`_updateAtCol`)
+* **Extension Point**: Override `AddCatalogColumns(obj, row)` to include entity-specific columns in each catalog row
+
+
 
 ### 4.2 Synchronization and Delta Retrieval: `GET sync/{refreshedAt}`
-Handles delta sync, filtered sync, paged sync, and target-ID sync in one place.
 
-* **Automatic Delta Condition**: When custom query filters (`And` / `Or` / `TargetIds` / `Keyword`) are empty and `refreshedAt > DateTime.MinValue`, automatically adds `_updateAtCol >= refreshedAt` or `_lockedAtCol >= refreshedAt` as an `Or` condition
-* **JSON Serialization**: Serializes each matching object with `obj.TblToJson()` and stores `SyncItem<TKey>` entries (`DataId` and `Data`)
+Handles delta sync, filtered sync, paginated sync, and target-ID sync in a single endpoint.
+
+* **Automatic Delta Filtering**: When custom query criteria (`And`, `Or`, `TargetIds`, `Keyword`) are empty and `refreshedAt > DateTime.MinValue`, automatically adds an `Or` condition for `_updateAtCol >= refreshedAt` or `_lockedAtCol >= refreshedAt`
+* **JSON Serialization**: Serializes each matching object via `obj.TblToJson()` into a list of `SyncItem<TKey>` (`DataId` and `Data`)
 * **Return Value (`NxOperationResult<TKey>`)**
-  * `SyncItems`: Target items to synchronize
-  * `RefreshedAt`: `DateTime.UtcNow.AddSeconds(-10)` (reference timestamp with a margin to absorb network latency and clock skew)
-  * `PageIndex` / `TotalCount` / `TotalPageCnt`: Paging metadata
+* `SyncItems`: Collection of synchronized records
+* `RefreshedAt`: `DateTime.UtcNow.AddSeconds(-10)` (baseline timestamp with a safety margin for network latency and clock skew)
+* `PageIndex` / `TotalCount` / `TotalPageCnt`: Pagination metadata
 
-### 4.3 Begin Edit and Acquire Lock: `POST DataOpenLatest`
-Corresponds to client `DataOpenAsync` to acquire an edit lock and fetch the latest data.
 
-1. Initializes the manager for the target `dataId` and calls `DataObj._SetLockAsync()`
-2. **Record Does Not Exist (`!lockst.Exists`)**: Returns `LockStatus` treating the record as new (`RawData = null`)
-3. **Not Editable (`!lockst.CanEdit || lockst.Result != LockResult.Success`)**: For business/lock failures such as another user holding the lock, returns `Ok` with `ValidationErrorCode = LockedByOther` and `LockStatus` (without returning the JSON payload)
-4. **Editable**: Retrieves authoritative JSON via `dataObj.TblToJson(dataId, null)` and returns `SyncItems` (1 item) along with `LockStatus`
+
+
+
+### 4.3 Start Edit and Lock Acquisition: `POST DataOpenLatest`
+
+Corresponds to client `DataOpenAsync`; acquires an edit lock and retrieves the latest canonical data.
+
+1. Initializes the manager with the target `dataId` and executes `DataObj._SetLockAsync()`
+2. **Record Does Not Exist (`!lockst.Exists`)**: Treats the record as new and returns `LockStatus` (`RawData = null`)
+3. **Not Editable (`!lockst.CanEdit || lockst.Result != LockResult.Success`)**: Returns an `Ok` HTTP response with `ValidationErrorCode = LockedByOther` and `LockStatus` as a business-level conflict (without returning the JSON payload)
+4. **Editable**: Serializes canonical JSON via `dataObj.TblToJson(dataId, null)` and returns `SyncItems` (1 item) along with `LockStatus`
+
+
 
 ### 4.4 Save: `POST Save/{dataId}`
-Corresponds to client `SaveAsync` to handle validation, conflict branching, DB persistence, lock retention, and returning updated properties end-to-end.
 
-1. **Validation**: Calls `obj._Validate(OperationType.Save, ReceiveJson)` on the existing or newly created object; returns `BadRequest` on failure
-2. **Lock Check and Conflict Branching**
-   * Calls `obj._SetLockAsync()`
-   * If `!lockst.CanSave` (update or lock conflict by another user), treats it as `conflictDetected = true` rather than discarding with an error
-   * For new records or when `conflictDetected == true`, allocates a new ID via `EnsureIDForSave(obj, tran)` and updates the ID on the parent row and all child table rows so it is saved as separate data
-3. **Tenant Code Enforcement**: Overwrites `_tenantCodeCol` across all tables and rows in the incoming payload with `_tenantCode` resolved from authentication
-4. **Write Order Inside Transaction**
-   1. `obj._DeleteDetailQueryExecAsync(tran)` (deletes existing detail rows)
-   2. `BeforeSaveProcess(obj, workingRaw, tran)` (pre-save hook, `Task<NxOperationResult<TKey>>`)
-   3. Sets `_updateAtCol` on the parent row to `DateTime.UtcNow` and writes to the DB via `obj.JsonToTblAsync(SaveJson, tran)`
-   4. `obj._ReWriteLockInfoAsync(tran, null, null)` (re-applies/extends lock metadata in DB after JSON write)
-   5. `AfterSaveProcess(obj, workingRaw, tran)` (post-save hook, `Task<NxOperationResult<TKey>>`)
-5. **Commit and Return Result**: After `tran.Commit()`, refreshes in-memory properties from DB via `obj._UpdatePropertiesFromTblAsync()` and returns an `NxOperationResult<TKey>` containing `RawData`, `NewID`, `UpdateAt`, and `DataBranched`
+Corresponds to client `SaveAsync`; executes validation, lock verification, conflict branch-saving, database persistence, and lock extension end-to-end.
+
+* **Query Parameter**: `bool branch = true`
+* `branch = true` (default): When a conflict is detected while saving an existing record, saves as a new record (a branched worldline) instead of overwriting the existing record
+* `branch = false`: When a conflict is detected, aborts without writing and returns `BadRequest` (`ValidationErrorCode = LockedByOther`)
+
+
+
+
+
+#### Processing Flow
+
+1. **Pre-Parse and Structural Validation of Incoming JSON**
+* Deserializes `ReceiveJson` into `List<TableJson>` and verifies that a row exists for the primary table (`_primaryTableName`) before acquiring locks or starting a transaction. Returns `BadRequest` immediately if invalid
+
+
+2. **Existing or New Object Resolution and Validation**
+* Queries `dataId` via `CreateObjMgrAsync`; uses the existing object (`isNew = false`) if found, or creates a new one via `_dataObjMgr.CreateNewDataObj(default)` (`isNew = true`)
+* Runs `obj._Validate(OperationType.Save, ReceiveJson)` and returns `BadRequest` on failure
+
+
+3. **JSON ID Extraction and Consistency Check**
+* Reads `rowId` from the primary table row's key column (`obj.IdColName`)
+* When `TKey` is `Guid`, client-generated IDs are required, so an unreadable `rowId` returns an error
+* When saving an existing record (`!isNew`), rejects the request if the locked target (`obj.DataID`) does not match the ID inside the JSON (`rowId`)
+
+
+4. **Lock Acquisition and Data Branching Determination**
+* Calls `obj._SetLockAsync()`
+* New records (`isNew == true`) cannot conflict, so branching evaluation is skipped
+* For existing records (`!isNew`), checks `lockst.HasError` first; if the lock operation itself failed, returns `BadRequest` without branching
+* Evaluates `ShouldBranchOnSave(obj, lockst, workingRaw)` (default: `!lockst.Exists || !lockst.CanSave`) and stores the result in `SaveBranched`
+* If `SaveBranched == true` and `branch == false`, writes nothing and returns `BadRequest` (`ValidationErrorCode = LockedByOther`)
+
+
+5. **Object Switching and ID Assignment Rules on Branch Save (`SaveBranched == true`)**
+* **Switch to a New Object**: Discards the existing `obj` and switches to a fresh instance via `_dataObjMgr.CreateNewDataObj(default)` so old state (`_rawData`, existing lock metadata, etc.) does not carry over. Subsequent steps follow the same path as a new save
+* **`Guid` Key Handling**:
+* On non-branched new saves (`typeof(TKey) == typeof(Guid) && !SaveBranched`), assigns the client-generated `rowId` directly to `obj.DataID`
+* On branch saves (`SaveBranched == true`), the original record's ID cannot be reused, so `rowId` is not assigned and a new ID is generated in the next step
+
+
+* **ID Generation and Parent/Child Propagation (`SaveBranched || obj.DataID == default`)**:
+* Generates `realID` via `EnsureIDForSave(obj, tran)` and updates `obj.DataID` as well as `primaryRow[obj.IdColName]`
+* **Detail Table Foreign Keys**: The controller does not rewrite detail rows in the JSON directly. When `JsonToTblAsync` writes detail rows, it automatically overwrites the tenant and parent ID columns in the detail PK with `obj`'s values (`realID`), saving detail rows under the new ID even if the incoming JSON still carries the original ID (assuming the detail PK includes the tenant and parent ID columns)
+
+
+
+
+6. **Tenant Code Enforcement**
+* Overwrites `_tenantCodeCol` across all received tables and rows with the authenticated `_tenantCode`
+
+
+7. **In-Transaction Write Sequence**
+1. `BeforeSaveProcess(obj, workingRaw, tran)` (pre-save hook; rolls back and returns `BadRequest` on failure)
+2. Sets `_updatedAtCol` on the primary row to `DateTime.UtcNow` and persists via `obj.JsonToTblAsync(saveJson, tran)` (existing detail rows are deleted automatically at the start of `JsonToTblAsync`)
+3. `obj._ReWriteLockInfoAsync(tran, null, null)` (writes/extends lock metadata in DB; newly created and branched rows receive their initial lock here; returns `BadRequest` on failure or foreign lock detection)
+4. `AfterSaveProcess(obj, workingRaw, tran)` (post-save hook; rolls back and returns `BadRequest` on failure)
+
+
+8. **Commit and Response**
+* Calls `tran.Commit()`
+* Because `obj` is already updated in memory by `JsonToTblAsync` and `_ReWriteLockInfoAsync` within the same transaction, no post-commit re-query is performed; returns `NxOperationResult<TKey>` containing `RawData` (`obj._rawData`), `NewID` (`obj.DataID`), `UpdateAt`, and `DataBranched` (`SaveBranched`)
+
+
+
+
 
 ### 4.5 Rename: `POST ReName/{dataId}/{newName}`
-Renames a single item and releases its lock upon completion.
 
-1. Validates the rename via `dataObj._Validate(OperationType.Rename, newName)`
-2. Acquires a lock via `dataObj._SetLockAsync()` and verifies `HasError`, `!IsTimeValid`, and `!IsMine`
-3. Updates the name in the DB via `dataObj.ReNameAsync(newName)`
+Renames a single record and releases its lock upon completion.
+
+1. Validates the new name with `dataObj._Validate(OperationType.Rename, newName)`
+2. Acquires the lock via `dataObj._SetLockAsync()` and verifies `HasError`, `!IsTimeValid`, and `!IsMine`
+3. Updates the name in the database via `dataObj.ReNameAsync(newName)`
 4. Releases the lock via `await dataObj._SetUnLockAsync()` regardless of success or failure
-5. On success, calls `await dataObj._UpdatePropertiesFromTblAsync()` and returns an `NxOperationResult<TKey>` with `RawData` and `UpdateAt`
+5. On success, calls `await dataObj._UpdatePropertiesFromTblAsync()` and returns `NxOperationResult<TKey>` containing `RawData` and `UpdateAt`
+
+
 
 ### 4.6 Delete: `POST Delete`
-Accepts `List<TKey> dataLst` and query parameter `softDelete` (default `false`), executing deletion independently per ID.
 
-* **Per-Item Processing and Partial Success**: For each `dataId`, performs existence check, `_Validate(OperationType.Delete)`, edit-lock check via `_SetLockAsync()`, and transactional deletion
-* **Execution Order Inside Transaction (`DeleteInTranAsync`)**
-  1. `BeforeDeleteProcess(dataObj, tran)`
-  2. `_dataObjMgr.DeleteDataAsync(new List<TKey> { dataObj.DataID }, softDelete, tran)`
-  3. `AfterDeleteProcess(dataId, tran)`
-* **Rollback and Lock Cleanup on Failure**: If an individual item fails validation, cannot be locked, fails deletion, or throws an exception, records that ID in `FailedIds` (attempting `_SetUnLockAsync()` if a lock was acquired) and continues processing remaining IDs. Sets `firstFailure` error codes on the returned `NxOperationResult<TKey>` only when all items fail
+Accepts `List<TKey> dataLst` and query parameter `softDelete` (default `false`), deleting each ID independently.
 
-### 4.7 Lock Status Control: `POST SetLockStatus`
-Accepts `LockCommand<TKey>` (`DataId`, `doLock`) and performs explicit lock control.
+* **Per-Item Processing and Partial Success**: For each `dataId`, checks existence, runs `_Validate(OperationType.Delete)`, verifies edit permission via `_SetLockAsync()`, and deletes inside a transaction
+* **In-Transaction Sequence (`DeleteInTranAsync`)**
+1. `BeforeDeleteProcess(dataObj, tran)`
+2. `_dataObjMgr.DeleteDataAsync(new List<TKey> { dataObj.DataID }, softDelete, tran)`
+3. `AfterDeleteProcess(dataId, tran)`
 
-* Calls `dataObj._SetLockAsync()` when `doLock == true`, or `dataObj._SetUnLockAsync()` when `false`
-* Returns `LockStatus` wrapped in `NxOperationResult<TKey>` (setting `OperationErrorCode = ServerException` when `lockStatus.HasError` is `true`)
 
----
+* **Rollback and Lock Release on Failure**: If validation, lock acquisition, deletion, or an exception fails for an item, records its ID in `FailedIds` (attempting `_SetUnLockAsync()` if locked) and continues processing remaining IDs. Sets `firstFailure`'s error codes on `NxOperationResult<TKey>` only if all items fail
 
-## 5. Extension Hooks for Derived Controllers
 
-Override the following `virtual` / `abstract` methods in a concrete controller when custom business logic, ID generation, or extra catalog columns are needed:
 
-| Method Name | When Invoked | Primary Purpose |
-| :--- | :--- | :--- |
-| `CreateMgrInstance(Guid userId)` | Inside `CreateObjMgrAsync` (must implement) | Instantiates the entity's server-side manager (passing `_tenantCode` as well when needed) |
-| `AddCatalogColumns(obj, row)` | When building each catalog row | Adds custom column values to catalog rows |
-| `EnsureIDForSave(obj, tran)` | On new record save or conflict branch in `SaveAsync` | Implements custom ID generation (e.g., sequence/numbering tables) |
-| `BeforeSaveProcess(obj, workingRaw, tran)` | In `SaveAsync` right before `JsonToTblAsync` | Runs pre-save business checks or transforms `workingRaw` (rolls back on failure) |
-| `AfterSaveProcess(obj, workingRaw, tran)` | In `SaveAsync` right after lock rewrite and before commit | Runs same-transaction updates such as related tables, audit history, or aggregations |
-| `BeforeDeleteProcess(obj, tran)` | In `DeleteInTranAsync` right before deletion | Runs extra delete checks or pre-delete cleanup (rolls back on failure) |
-| `AfterDeleteProcess(DataID, tran)` | In `DeleteInTranAsync` right after deletion and before commit | Runs same-transaction post-delete cleanup or logging
+### 4.7 Lock State Control: `POST SetLockStatus`
+
+Accepts `LockCommand<TKey>` (`DataId`, `doLock`) to explicitly manage lock state.
+
+* Calls `dataObj._SetLockAsync()` when `doLock == true`, or `dataObj._SetUnLockAsync()` when `doLock == false`
+* Wraps the resulting `LockStatus` in `NxOperationResult<TKey>` (setting `OperationErrorCode = ServerException` if `lockStatus.HasError` is `true`)
+
+
 
 ---
 
-## 6. Required Modules and Prerequisites (Server Controller Side)
+## 5. Extension Hooks and Properties for Derived Controllers
 
-To build server-side CRUD, sync delivery, and concurrency control using `NxDataController<T, TKey>`, the following modules and prerequisites are required:
+Override the following `virtual` / `abstract` members in concrete controllers when custom business logic, branching rules, ID generation, or catalog columns are needed. `SaveBranched` can also be inspected inside save hooks.
 
-* **Controller, Schema Cache, and Database Schema Provider**
-  * `NxDataController.cs` (`NxDataController<T, TKey>`): Common pipeline and endpoints for catalog, sync, locking, save, rename, and delete
-  * `NxSchemaCache.cs` (`NxSchemaCache`): Process-wide caching of `NxTypeMap` (`GetAsync` / `Invalidate`)
-  * `DBSchemaProvider.cs` (`IDatabaseSchemaProvider`, `DatabaseSchemaProvider`): Reads table, column, primary key, and foreign key metadata from PostgreSQL `information_schema` and converts it into `ConvertedTableSchema`
+| Member Name | Invocation Timing / Usage | Primary Responsibility |
+| --- | --- | --- |
+| `CreateMgrInstance(Guid userId)` | Inside `CreateObjMgrAsync` (required) | Instantiate the entity-specific server-side manager (passing `_tenantCode` as needed) |
+| `AddCatalogColumns(obj, row)` | During `Catalog` row construction | Append custom entity columns to catalog response rows |
+| `ShouldBranchOnSave(existing, lockst, workingRaw)` | Existing record save in `SaveAsync` (right after lock check) | Determine whether to branch-save as a new record on conflict (default: `!lockst.Exists || !lockst.CanSave`) |
+| `SaveBranched` (`protected bool`) | Readable inside pre/post-save hooks in `SaveAsync` | Indicates whether the current save request performed a branch save |
+| `EnsureIDForSave(obj, tran)` | New save or branch save in `SaveAsync` | Implement custom ID generation (e.g., sequence tables) |
+| `BeforeSaveProcess(obj, workingRaw, tran)` | Immediately before `JsonToTblAsync` in `SaveAsync` | Run pre-save business checks or adjust `workingRaw` (rolls back on failure) |
+| `AfterSaveProcess(obj, workingRaw, tran)` | Immediately after lock extension and before commit in `SaveAsync` | Update related tables, audit logs, or aggregates in the same transaction (can branch behavior via `SaveBranched`) |
+| `BeforeDeleteProcess(obj, tran)` | Immediately before deletion in `DeleteInTranAsync` | Run pre-delete checks or prepare related data (rolls back on failure) |
+| `AfterDeleteProcess(DataID, tran)` | Immediately after deletion and before commit in `DeleteInTranAsync` | Clean up related data or record logs in the same transaction
+
+ |
+
+---
+
+## 6. Required Modules and Prerequisites (Server Controller)
+
+Configuring server-side CRUD, sync delivery, and concurrency control with `NxDataController<T, TKey>` requires the following modules and prerequisites:
+
+* **Controller, Schema Cache, and DB Schema Provider**
+* `NxDataController.cs` (`NxDataController<T, TKey>`): Catalog, sync, lock, save, rename, and delete endpoints plus the common execution pipeline
+* `NxSchemaCache.cs` (`NxSchemaCache`): In-process `NxTypeMap` cache management (`GetAsync` / `Invalidate`)
+* `DBSchemaProvider.cs` (`IDatabaseSchemaProvider`, `DatabaseSchemaProvider`): Queries PostgreSQL `information_schema` for tables, columns, PKs, and FKs and converts them into `ConvertedTableSchema`
+
+
 * **Authentication Infrastructure and `tenant_code` / `user_id` Resolution**
-  * For evaluation, testing, or standard setups, you can use the standard `NxRebuild` authentication infrastructure as is. When integrating into an enterprise system, use the enterprise's authentication infrastructure and adapt the resolution logic on the abstract class (`NxDataController`) so `tenant_code` (`Guid`) and `user_id` (`Guid`) can be retrieved from it
-  * Ensure both the controller and the server-side manager can consistently reference `_tenantCode` and `_userID`
-* **Shared Types, Entities, and Server Manager Implementations**
-  * `BaseDataObj<TKey>` subclasses with `[NxObjsMetaData]`, `NxValidator<TKey>`, `NxTypeMapper`, `NxOperationResult<TKey>`, `LockState`, `NxDataType`, and `RecordQuery` / `Condition` in `NxRebuild.shared`
-  * Server-side manager implementations (`IsrvBaseDataObjMgr<T, TKey>`), along with `Npgsql`, `Dapper`, and connection string configuration (`DefaultConnection`)
+* Standard `NxRebuild` authentication (`UserManager<ApplicationUser>`) works directly for testing and default setups; for enterprise deployments, integrate your corporate authentication provider and adapt `SetUserInfo()` in `NxDataController` to resolve `tenant_code` (`Guid`) and `user_id` (`Guid`)
+* Ensure both the controller and the server-side manager consistently reference `_tenantCode` and `_userID`
+
+
+* **Shared Core, Entities, and Server-Side Manager**
+* `BaseDataObj<TKey>` subclasses in `NxRebuild.shared` decorated with `[NxObjsMetaData]`, along with `NxValidator<TKey>`, `NxTypeMapper`, `NxOperationResult<TKey>`, `LockState` (`LockStatus` / `LockCommand` / `LockResult`), `NxDataType`, and `RecordQuery` / `Condition`
+* Server-side manager implementing `IsrvBaseDataObjMgr<T, TKey>`, plus `Npgsql`, `Dapper`, and connection string configuration (`DefaultConnection`)
+
+
+
+
 
 ---
 
-## 7. End-to-End Server CRUD Setup Flow (Adding a New Entity)
+## 7. End-to-End Flow for Building Server CRUD (Adding a New Entity)
 
-Assuming PostgreSQL already has the tables, primary keys, foreign keys, and management columns such as `tenant_code`, follow these standard steps to bring up server-side CRUD for a new entity:
+Assuming the PostgreSQL tables, primary keys, foreign keys, and management columns such as `tenant_code` are already created, follow this standard workflow to stand up server CRUD for a new entity.
 
-### 7.1 Required Files and Responsibilities
+### 7.1 Required File Structure and Responsibilities
 
-| Layer / Placement | File / Class Type | Primary Responsibility |
-| :--- | :--- | :--- |
-| `NxRebuild.shared` (Entity) | `BaseDataObj<TKey>` subclass | Defines the entity and applies `[NxObjsMetaData(...)]` |
-| `NxRebuild.shared` (Validation, optional) | `NxValidator<TKey>` subclass | Implements entity-specific save, delete, and rename validation rules |
-| Auth Infrastructure (Standard or Enterprise) | Auth provider / user context resolver | Authenticates requests and provides/resolves `tenant_code` and `user_id` |
-| `NxRebuild.Api` (Shared Infra) | `DatabaseSchemaProvider` / `NxSchemaCache` | Reads PostgreSQL schema and caches `NxTypeMap` |
-| `NxRebuild.Api` (Server Mgr) | `IsrvBaseDataObjMgr<T, TKey>` implementation | Executes filtered loading using `tenant_code` / `user_id`, ID allocation, and deletion |
-| `NxRebuild.Api` (Controller) | `NxDataController<T, TKey>` subclass | Defines API route, implements `CreateMgrInstance`, and overrides needed hooks
+| Layer / Location | File / Class Type | Primary Responsibility |
+| --- | --- | --- |
+| `NxRebuild.shared` (Entity) | `BaseDataObj<TKey>` subclass | Define entity properties and apply the `[NxObjsMetaData(...)]` attribute |
+| `NxRebuild.shared` (Validation, optional) | `NxValidator<TKey>` subclass | Implement entity-specific save, delete, and rename validation rules |
+| Auth Provider (Standard or Enterprise) | `UserManager<ApplicationUser>` / Auth resolver | Verify authentication state and resolve `tenant_code` and `user_id` |
+| `NxRebuild.Api` (Shared Infra) | `DatabaseSchemaProvider` / `NxSchemaCache` | Extract PostgreSQL schema and cache `NxTypeMap` |
+| `NxRebuild.Api` (Server Mgr) | `IsrvBaseDataObjMgr<T, TKey>` implementation | Execute scoped loading (`tenant_code` / `user_id`), ID generation, and deletion |
+| `NxRebuild.Api` (Controller) | `NxDataController<T, TKey>` subclass | Define API routes, implement `CreateMgrInstance`, and override needed hooks
+
+ |
 
 ### 7.2 Defining Metadata (`NxObjsMetaDataAttribute`)
-`NxDataController<T, TKey>` and `NxValidator<TKey>` read metadata via `NxObjsMetaReader.Read(...)`, so specify column and table names matching your PostgreSQL schema:
+
+`NxDataController<T, TKey>` and `NxValidator<TKey>` read metadata via `NxObjsMetaReader.Read(...)`, so all table and column names must match the actual PostgreSQL schema.
 
 * **Core Tables and Identifiers**: `PrimaryTable`, `PriTblPKColList`, `IdCol`, `ParentIDCol`, `NameCol`, `DataTypeCol`
-* **Management, Lock, and Sync Columns**: `TenantCodeCol` (`tenant_code`), `UpdateAtCol`, `LockedAtCol`, `LockedByCol`
-* **Detail, Summary, and Working Tables**: `DetailTableList`, `DetailTblPKJson` (JSON map of table name to PK column array), `InfoTable`, `WorkPriTable`, `WorkDtlTblList`
-* **Schema Change Note**: After changing tables or columns, call `NxSchemaCache.Invalidate()` or restart the application to rebuild `NxTypeMap`
+* **Management, Lock, and Sync Columns**: `TenantCodeCol` (`tenant_code`), `UpdatedAtCol`, `LockedAtCol`, `LockedByCol`
+* **Detail, Info, and Working Tables**: `DetailTableList`, `DetailTblPKJson` (JSON map of detail table names to PK column arrays), `InfoTable`, `WorkPriTable`, `WorkDtlTblList`
+* **Schema Update Note**: Whenever tables or columns change, call `NxSchemaCache.Invalidate()` or restart the application to rebuild `NxTypeMap`
+
+
 
 ### 7.3 Class Inheritance and Implementation Pattern
-Because the base CRUD pipeline lives in the base class, a concrete controller typically only needs its route attribute and `CreateMgrInstance` (wired to `tenant_code` / `user_id` resolution), adding hooks or validators as required:
+
+Because the core CRUD pipeline is encapsulated in the base class, a concrete controller only needs route attributes, `CreateMgrInstance` (plus auth resolution wiring for `tenant_code` / `user_id`), and any optional hook overrides.
 
 ```csharp
 [ApiController]
@@ -180,31 +286,20 @@ Because the base CRUD pipeline lives in the base class, a concrete controller ty
 public class SampleEntityController : NxDataController<SampleEntityObj, Guid> {
     public SampleEntityController(
         IConfiguration config,
-        IDatabaseSchemaProvider schemaProvider
-        /* Additional auth services as needed */)
-        : base(config, schemaProvider) {
+        UserManager<ApplicationUser> userManager,
+        IDatabaseSchemaProvider schemaProvider)
+        : base(config, userManager, schemaProvider) {
     }
 
     protected override IsrvBaseDataObjMgr<SampleEntityObj, Guid> CreateMgrInstance(Guid userId) {
-        // Pass the request-scoped connection (_db), _tenantCode, and userId prepared by the base class
+        // Instantiate using the per-request connection (_db), _tenantCode, and userId provided by the base class
         return new SampleEntitySrvMgr(_db, _tenantCode, userId);
     }
 
     // Override extension hooks only when needed
+    // protected override bool ShouldBranchOnSave(BaseDataObj<Guid> existing, LockStatus lockst, List<TableJson> workingRaw) { ... }
     // protected override Task<NxOperationResult<Guid>> BeforeSaveProcess(...) { ... }
 }
-
-```
-
-### 7.4 Setup and Smoke-Test Steps
-
-1. **Prepare Database Schema**: Create the parent table, detail tables, PK/FK constraints, `tenant_code`, and timestamp/lock columns in PostgreSQL so `DatabaseSchemaProvider` can read them
-2. **Verify Auth and `tenant_code` / `user_id` Retrieval**: Use the standard `NxRebuild` authentication infrastructure during testing/evaluation, or adjust the abstract controller's resolution logic to retrieve `tenant_code` and `user_id` from the enterprise authentication infrastructure when integrating into an enterprise system
-3. **Create Entity and Metadata**: Define the `BaseDataObj<TKey>` subclass and `[NxObjsMetaData(...)]` in `NxRebuild.shared` (plus a `NxValidator<TKey>` subclass if custom validation is needed)
-4. **Implement Server Manager**: Implement `IsrvBaseDataObjMgr<T, TKey>` covering query loading (`InitializeAsync`), new ID generation (`_GenerateDataID`), and deletion (`DeleteDataAsync`)
-5. **Create Concrete Controller**: Inherit from `NxDataController<T, TKey>` and implement `CreateMgrInstance` along with any required extension hooks
-6. **Verify Endpoints**: Test `GET catalog` → `GET sync/{refreshedAt}` → `POST DataOpenLatest` → `POST Save/{dataId}` → `POST ReName/{dataId}/{newName}` → `POST Delete` → `POST SetLockStatus` in sequence, confirming tenant enforcement, locking, and conflict branching work as expected
-
-```
+```[cite: 11]
 
 ```
