@@ -749,8 +749,9 @@ namespace NxRebuild.Api.Controllers {
                 }
 
                 // Guidの新規保存は、クライアントで生成されたIDをそのまま使う。
-                // 分岐保存では元データと同じIDを使えないので、ここでは設定せず、
-                // 下の新規採番で必ず新しいIDに差し替える。
+                // 分岐保存では必ず新規採番し、主テーブル行のIDを新IDに差し替える。
+                // 明細行の親ID・テナントは、JsonToTblAsync が obj の値で PK 列を上書きするので、
+                // JSON に元のIDが入っていても新IDで保存される（ここでは書き換えない）。
                 if (typeof(TKey) == typeof(Guid) && !SaveBranched)
                     obj.DataID = rowId;
 

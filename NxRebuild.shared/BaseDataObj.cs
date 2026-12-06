@@ -1,4 +1,3 @@
-
 // #define NX_DEBUG_TRACE ←　DebugLocationメソッドでコンソール出力を有効化
 
 using System.Runtime.CompilerServices;
@@ -250,8 +249,15 @@ namespace NxRebuild.shared {
             set => _SetProperties(new Dictionary<string, object> { [IdColName] = value });
         }
 
+        // 名前列を持たないエンティティ（NameCol 未指定）や、値が無い場合は空文字を返す
         public string DataName {
-            get => (string)_rawData[NameColName];
+            get {
+                if (string.IsNullOrEmpty(NameColName)) return string.Empty;
+
+                return _rawData.TryGetValue(NameColName, out var v)
+                    ? v?.ToString() ?? string.Empty
+                    : string.Empty;
+            }
         }
 
         public TKey ParentID {
@@ -540,7 +546,12 @@ namespace NxRebuild.shared {
                         validator.ValidateDelete(),
 
                     OperationType.Rename =>
-                        arg is string newName
+                        string.IsNullOrEmpty(NameColName)
+                            ? new NxOperationResult<TKey> {
+                                ValidationErrorCode = NxValidationErrorCode.CannotRename,
+                                Message = "このデータには名前列がないため、名前を変更できません"
+                            }
+                        : arg is string newName
                             ? validator.ValidateRename(newName)
                             : new NxOperationResult<TKey> {
                                 ValidationErrorCode = NxValidationErrorCode.Unknown,
@@ -576,7 +587,9 @@ namespace NxRebuild.shared {
 
 
         public virtual void SetAsRoot(string RootName, NxDataType DataType = NxDataType.root) {
-            _SetProperties(new Dictionary<string, object?> { [NameColName] = RootName });
+            // 名前列を持たないエンティティでは、ルート名は保持できない
+            if (!string.IsNullOrEmpty(NameColName))
+                _SetProperties(new Dictionary<string, object?> { [NameColName] = RootName });
             _datatype = DataType;
         }
 
@@ -1304,6 +1317,10 @@ namespace NxRebuild.shared {
                 DebugLocation(); // ← Server用F9
             }
 #endif
+            // 名前列が無いエンティティは名前変更できない（呼び出し側で _Validate 済みでも念のため）
+            if (string.IsNullOrEmpty(NameColName))
+                return false;
+
             try {
                 var updateAt = DateTime.UtcNow;
 
@@ -2104,7 +2121,7 @@ namespace NxRebuild.shared {
                     [LockedAtCol] = lockSt.Locked_at,
                     [LockedByCol] = lockSt.LockedByUserId
                 });
-                
+
                 return lockSt;
             } catch (Exception ex) {
                 throw new Exception($"LockedChkfromTblAsync ERROR: {ex.Message}", ex);
