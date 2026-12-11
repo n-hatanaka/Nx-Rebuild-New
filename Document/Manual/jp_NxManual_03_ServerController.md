@@ -36,7 +36,7 @@
 | `LoadCatalog` 等 | `GET catalog` | 一覧・ツリー表示用の軽量カタログデータの取得 |
 | `SyncData` / `SyncPageAsync` / `SyncAllChunksAsync` / `SyncOnDemandAsync` | `GET sync/{refreshedAt}` | 差分同期・条件検索・ページング・ID指定による正本JSON同期 |
 | `DataOpenAsync` | `POST DataOpenLatest` | 編集開始時のロック取得と最新正本JSONの取得 |
-| `SaveAsync` | `POST Save/{dataId}?branch={bool}` | 検証、ロック確認・競合判定・データ分岐保存、ロック延命、結果返却 |
+| `SaveAsync` | `POST Save/{dataId}` | 検証、ロック確認・競合判定・データ分岐保存（`AllowBranchOnSave` 準拠）、ロック延命、結果返却 |
 | `ReNameAsync` | `POST ReName/{dataId}/{newName}` | 名称変更の検証・ロック確認・DB更新・ロック解除・結果返却 |
 | `DeleteDataAsync` | `POST Delete` | 複数IDに対する個別検証・ロック・トランザクション削除 |
 | `SetLockAsync` / `SetUnLockAsync` / `DataCloseAsync` | `POST SetLockStatus` | 明示的なロック取得およびロック解除 |
@@ -46,16 +46,18 @@
 ## 4. エンドポイント仕様詳細
 
 ### 4.1 カタログ取得：`GET catalog`
+
 クライアントが同期完了前にデータ一覧や階層構造を構築できるよう、最小限のメタ列のみを軽量に返却します。
 
 * **クエリ構築**：`RecordQuery` およびカンマ区切りの `ids`（指定時）を `q.TargetIds` に変換して `CreateObjMgrAsync(q)` を実行します
-* **返却カラム**：主キー列（`_priTblPkColList`）、親ID（`_parentIdCol`）、データ名（`_nameColName`）、データタイプ（`_dataTypeCol`）、ロック日時（`_lockedAtCol`）、更新日時（`_updateAtCol`）
+* **返却カラム**：主キー列（`_priTblPkColList`）、親ID（`_parentIdCol`）、データ名（`_nameColName`）、データタイプ（`_dataTypeCol`）、ロック日時（`_lockedAtCol`）、更新日時（`_updatedAtCol`）
 * **拡張ポイント**：`AddCatalogColumns(obj, row)` をオーバーライドすることで、エンティティ固有の列をカタログ行へ追加できます
 
 ### 4.2 同期・差分取得：`GET sync/{refreshedAt}`
+
 差分同期・条件付き同期・ページング同期・対象ID指定同期を一括で担います。
 
-* **差分条件の自動付与**：`And` / `Or` / `TargetIds` / `Keyword` のカスタム条件が空であり、かつ `refreshedAt > DateTime.MinValue` の場合、`_updateAtCol >= refreshedAt` または `_lockedAtCol >= refreshedAt` を `Or` 条件として自動追加します
+* **差分条件の自動付与**：`And` / `Or` / `TargetIds` / `Keyword` のカスタム条件が空であり、かつ `refreshedAt > DateTime.MinValue` の場合、`_updatedAtCol >= refreshedAt` または `_lockedAtCol >= refreshedAt` を `Or` 条件として自動追加します
 * **JSONシリアライズ**：条件に一致した各オブジェクトを `obj.TblToJson()` でシリアライズし、`SyncItem<TKey>`（`DataId` と `Data`）のリストへ格納します
 * **返却値（`NxOperationResult<TKey>`）**
   * `SyncItems`：同期対象データ群
@@ -63,6 +65,7 @@
   * `PageIndex` / `TotalCount` / `TotalPageCnt`：ページング情報
 
 ### 4.3 編集開始・ロック取得：`POST DataOpenLatest`
+
 クライアントの `DataOpenAsync` に対応し、編集中ロックの確保と最新データの取得を行います。
 
 1. 対象 `dataId` でマネージャーを初期化し、`DataObj._SetLockAsync()` を実行します
@@ -71,13 +74,15 @@
 4. **編集可能**：`dataObj.TblToJson(dataId, null)` で正本JSONを取得し、`SyncItems`（1件）と `LockStatus` を返却します
 
 ### 4.4 保存：`POST Save/{dataId}`
+
 クライアントの `SaveAsync` に対応し、検証からロック確認・競合時のデータ分岐保存・DB書き込み・ロック延命までを一貫処理します。
 
-* **クエリパラメータ**：`bool branch = true`
-  * `branch = true`（既定）：既存データの保存で競合を検出した場合、既存データを上書きせず別データ（別世界線）として新規保存します
-  * `branch = false`：競合を検出した場合、保存を行わず `BadRequest`（`ValidationErrorCode = LockedByOther`）を返却します
+* **分岐可否プロパティ（`AllowBranchOnSave`）**：クエリパラメータではなくコントローラーのプロパティ（`protected virtual bool AllowBranchOnSave => true;`）で制御します
+  * `AllowBranchOnSave == true`（既定）：既存データの保存で競合を検出した場合、既存データを上書きせず別データ（別世界線）として新規保存します
+  * `AllowBranchOnSave == false`：競合を検出した場合、保存を行わず `BadRequest`（`ValidationErrorCode = LockedByOther`）を返却します
 
 #### 処理フロー
+
 1. **受信JSONの事前パースと構造検証**
    * ロック取得やトランザクション開始の前に `ReceiveJson` を `List<TableJson>` へデシリアライズし、親テーブル（`_primaryTableName`）の行が存在することを検証します。不正な場合は即座に `BadRequest` を返却します
 2. **既存または新規オブジェクトの取得とバリデーション**
@@ -92,7 +97,7 @@
    * 新規データ（`isNew == true`）では競合しないため分岐判定を行いません
    * 既存データ（`!isNew`）では、まず `lockst.HasError` を確認し、ロック処理自体のエラーであれば分岐せず `BadRequest` を返却します
    * 続いて `ShouldBranchOnSave(obj, lockst, workingRaw)`（既定：`!lockst.Exists || !lockst.CanSave`）を呼び出し、結果を `SaveBranched` に設定します
-   * `SaveBranched == true` かつ `branch == false` の場合は、書き込みを行わず `BadRequest`（`ValidationErrorCode = LockedByOther`）を返却します
+   * `SaveBranched == true` かつ `!AllowBranchOnSave` の場合は、書き込みを行わず `BadRequest`（`ValidationErrorCode = LockedByOther`）を返却します
 5. **分岐保存（`SaveBranched == true`）時のオブジェクト切り替えとID採番ルール**
    * **新規オブジェクトへの切り替え**：元データの状態（`_rawData` や既存ロック情報など）を引きずらないよう、既存 `obj` は破棄して `_dataObjMgr.CreateNewDataObj(default)` で新規オブジェクトへ切り替えます。以降の処理は新規保存と同じ経路を通ります
    * **`Guid` キーの扱い**：
@@ -113,6 +118,7 @@
    * `obj` の最新値は同一トランザクション内の `JsonToTblAsync` および `_ReWriteLockInfoAsync` でメモリへ反映済みのため、コミット後のDB再取得は行わず、`RawData`（`obj._rawData`）、`NewID`（`obj.DataID`）、`UpdateAt`、`DataBranched`（`SaveBranched`）を含む `NxOperationResult<TKey>` を返却します
 
 ### 4.5 名称変更：`POST ReName/{dataId}/{newName}`
+
 単一データの名称変更を行い、完了後にロックを解放します。
 
 1. `dataObj._Validate(OperationType.Rename, newName)` でバリデーションを実行します
@@ -122,6 +128,7 @@
 5. 成功時は `await dataObj._UpdatePropertiesFromTblAsync()` を実行し、`RawData` と `UpdateAt` を含む `NxOperationResult<TKey>` を返却します
 
 ### 4.6 削除：`POST Delete`
+
 `List<TKey> dataLst` とクエリパラメータ `softDelete`（既定値 `false`）を受け取り、ID単位で独立して削除を実行します。
 
 * **個別処理と部分成功許容**：各 `dataId` について「対象存在確認 → `_Validate(OperationType.Delete)` → `_SetLockAsync()` による編集権確認 → トランザクション内削除」を実行します
@@ -132,6 +139,7 @@
 * **失敗時のロールバックとロック解除**：個別データの検証失敗・ロック不可・削除失敗・例外発生時は、そのIDを `FailedIds` に記録し（ロック取得済みの場合は `_SetUnLockAsync()` を試行）、残りのIDの処理を継続します。全件失敗時のみ `firstFailure` のエラーコードを `NxOperationResult<TKey>` に設定して返却します
 
 ### 4.7 ロック状態操作：`POST SetLockStatus`
+
 `LockCommand<TKey>`（`DataId`, `doLock`）を受け取り、明示的なロック制御を行います。
 
 * `doLock == true` の場合は `dataObj._SetLockAsync()`、`false` の場合は `dataObj._SetUnLockAsync()` を実行します
@@ -147,6 +155,7 @@
 | :--- | :--- | :--- |
 | `CreateMgrInstance(Guid userId)` | `CreateObjMgrAsync` 内（必須実装） | エンティティ固有のサーバー側マネージャーインスタンスの生成（必要に応じて `_tenantCode` も渡す） |
 | `AddCatalogColumns(obj, row)` | `Catalog` の行生成時 | カタログ一覧に追加の独自カラム値を含める |
+| `AllowBranchOnSave`（`protected virtual bool`） | `SaveAsync` の既存データ保存時（`ShouldBranchOnSave` 後） | エンティティ単位で競合時の分岐保存を許可するかを固定（既定 `true`；競合を拒否したい場合は `false` にオーバーライド） |
 | `ShouldBranchOnSave(existing, lockst, workingRaw)` | `SaveAsync` の既存データ保存時（ロック取得直後） | 競合時に別データとして分岐保存するかを判定（既定は `!lockst.Exists \|\| !lockst.CanSave`） |
 | `SaveBranched`（`protected bool`） | `SaveAsync` 内の保存前後フックから参照可能 | 当該保存リクエストで分岐保存が発生したかどうかを示すフラグ |
 | `EnsureIDForSave(obj, tran)` | `SaveAsync` の新規保存・分岐保存時 | 連番採番テーブル等を用いた独自ID採番ロジックの実装 |
@@ -190,6 +199,7 @@ PostgreSQL 側にテーブル・主キー・外部キー・`tenant_code` 等の�
 | `NxRebuild.Api`（コントローラー） | `NxDataController<T, TKey>` 継承クラス | APIルーティング定義、`CreateMgrInstance` 実装、必要フックのオーバーライド |
 
 ### 7.2 メタデータの定義（`NxObjsMetaDataAttribute`）
+
 `NxDataController<T, TKey>` と `NxValidator<TKey>` は `NxObjsMetaReader.Read(...)` でメタデータを読み取るため、実際の PostgreSQL スキーマと一致するカラム名・テーブル名を指定します。
 
 * **基本テーブル・識別子**：`PrimaryTable`、`PriTblPKColList`、`IdCol`、`ParentIDCol`、`NameCol`、`DataTypeCol`
@@ -198,6 +208,7 @@ PostgreSQL 側にテーブル・主キー・外部キー・`tenant_code` 等の�
 * **スキーマ更新時の注意**：テーブルやカラムを変更した際は、`NxSchemaCache.Invalidate()` を呼び出すかアプリケーションを再起動して `NxTypeMap` を再構築します
 
 ### 7.3 クラス継承と実装パターン
+
 基本CRUDパイプラインは基底クラスに集約されているため、具象コントローラーではルート属性と `CreateMgrInstance`（および `tenant_code` / `user_id` 解決の接続）を基本構成とし、業務要件に応じてフックやバリデータを追加します。
 
 ```csharp
@@ -217,6 +228,7 @@ public class SampleEntityController : NxDataController<SampleEntityObj, Guid> {
     }
 
     // 必要に応じて拡張フックのみをオーバーライド
+    // protected override bool AllowBranchOnSave => false;
     // protected override bool ShouldBranchOnSave(BaseDataObj<Guid> existing, LockStatus lockst, List<TableJson> workingRaw) { ... }
     // protected override Task<NxOperationResult<Guid>> BeforeSaveProcess(...) { ... }
 }

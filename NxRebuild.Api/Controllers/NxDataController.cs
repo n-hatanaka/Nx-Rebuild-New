@@ -586,6 +586,11 @@ namespace NxRebuild.Api.Controllers {
             return !lockst.Exists || !lockst.CanSave;
         }
 
+        //-------------------------------------------------------
+        // 競合時に別データとして分岐保存を許可するか
+        // （エンティティタイプ毎決まる者なのでに継承先で override して固定値として設定）
+        //-------------------------------------------------------
+        protected virtual bool AllowBranchOnSave => true;
         // この保存で分岐保存が行われたか。BeforeSaveProcess / AfterSaveProcess から参照できる。
         // （コントローラーはリクエストごとに生成されるので、フィールド相当で安全）
         protected bool SaveBranched { get; private set; }
@@ -620,13 +625,9 @@ namespace NxRebuild.Api.Controllers {
         // この中でトランザクションを使用する場合は、引数の tran を使用してください。
         // =======================================================
         [HttpPost("Save/{dataId}")]
-        // branch = true : 競合時は別データとして分岐保存する（既定・従来動作）
-        // branch = false: 競合時は保存せずエラーで返す（既存データも上書きしない）
-        //                 例) POST Save/{dataId}?branch=false
         public virtual async Task<IActionResult> SaveAsync(
-                                        TKey? dataId,
-                                        [FromBody] string ReceiveJson,
-                                        [FromQuery] bool branch = true) {
+                                TKey? dataId,
+                                [FromBody] string ReceiveJson) {
             SaveBranched = false;
 
             try {
@@ -717,8 +718,8 @@ namespace NxRebuild.Api.Controllers {
 
                     SaveBranched = ShouldBranchOnSave(obj, lockst, workingRaw);
 
-                    // 分岐が禁止されている呼び出しでは、競合時に何も書かずに返す
-                    if (SaveBranched && !branch) {
+                    // コントローラーのプロパティで分岐保存が禁止されている場合、競合時は保存せずエラーで返す
+                    if (SaveBranched && !AllowBranchOnSave) {
                         return BadRequest(new NxOperationResult<TKey> {
                             ValidationErrorCode = NxValidationErrorCode.LockedByOther,
                             LockStatus = lockst,

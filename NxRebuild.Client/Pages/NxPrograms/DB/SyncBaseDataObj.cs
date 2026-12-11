@@ -13,15 +13,9 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
 
         // ★ 分岐保存発生時に、元ID（SendID）側のアイテムを
         //   マネージャー側で再構築・復元させるための非同期コールバック。
-        //   SyncBaseDataObj が Mgr の具象型に依存（相互参照）しないための疎結合な受け口。
+        //   SyncBaseDataObj が Mgr の具象型に依存（相互参照）しないための受け口。
         Func<TKey, Task>? OnDataBranchedAsync { get; set; }
 
-        // ★ 競合検出時の分岐可否を指定できる保存オーバーロード
-        //   branch = true  : 競合時は分岐保存する（既定）
-        //   branch = false : 競合時は分岐保存せずエラーで返す
-        Task<NxOperationResult<TKey>> SaveNoBranchAsync(
-            Dictionary<string, object?> workingRaw,
-            List<(string, List<Dictionary<string, object?>>)>? subTables = null);
     }
 
 
@@ -224,23 +218,8 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
         //   - サーバー失敗時はローカル正史をロールバック。
         //   - CRUDの因果が常に一貫し、保存の信頼性が最大化される。
         // ===============================================================
-
-        // ★ 既存シグネチャ（IBaseDataObj / 既存呼び出し元互換）：既定で分岐保存あり（branch = true）
-        public virtual Task<NxOperationResult<TKey>> SaveAsync(
+        public virtual async Task<NxOperationResult<TKey>> SaveAsync(
                                     Dictionary<string, object?> workingRaw,
-                                    List<(string, List<Dictionary<string, object?>>)>? subTables = null)
-            => SaveCoreAsync(workingRaw, branch: true, subTables: subTables);
-
-        // ★ ブランチ指定オーバーロード：branch を明示渡ししたい場合に使用（subTables は省略可）
-        public virtual Task<NxOperationResult<TKey>> SaveNoBranchAsync(
-                                    Dictionary<string, object?> workingRaw,
-                                    List<(string, List<Dictionary<string, object?>>)>? subTables = null)
-            => SaveCoreAsync(workingRaw, branch: false, subTables: subTables);
-
-        // ★ 保存処理の実体：branch を必須指定とし、subTables を末尾に配置して拡張しやすくする
-        protected virtual async Task<NxOperationResult<TKey>> SaveCoreAsync(
-                                    Dictionary<string, object?> workingRaw,
-                                    bool branch = true,
                                     List<(string, List<Dictionary<string, object?>>)>? subTables = null) {
             bool conflictSaved = false;
             TKey sendId = default!;
@@ -275,9 +254,6 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
                         }
                     }
 
-                    // =======================================================
-                    // ▼ ここを新しい差分整理 ＋ ワーク保存の流れに置き換え
-                    // =======================================================
 
                     // 2. 【ワーク側ディテールの差分整理・削除】
                     // subTables != null の場合はワーク側明細を再構築用にクリア、
@@ -331,9 +307,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
                     }
 
                     // ★ サーバーへ送信（HTTP POST）
-                    //   branch パラメータをクエリ文字列で付与し、競合時の分岐可否をサーバーへ伝える
-                    var branchQuery = branch ? "true" : "false";
-                    var url = $"{ApiRoute}/Save/{sendId}?branch={branchQuery}";
+                    var url = $"{ApiRoute}/Save/{sendId}";
 
                     HttpResponseMessage response;
 
@@ -359,7 +333,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
                         op = await response.Content.ReadFromJsonAsync<NxOperationResult<TKey>>();
                     } catch (Exception ex) {
                         tran.Rollback();
-                        Console.WriteLine("SyncBaseDataObj.SaveCoreAsync RESPONSE PARSE ERROR:");
+                        Console.WriteLine("SyncBaseDataObj.SaveAsync RESPONSE PARSE ERROR:");
                         Console.WriteLine(ex.Message);
                         return new NxOperationResult<TKey> {
                             OperationErrorCode = NxOperationErrorCode.ResponseParseError,
@@ -375,8 +349,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
                         };
                     }
 
-                    // ★ API 側でエラー（branch=false で競合拒否された場合を含む）なら
-                    //   ローカル正史をロールバックして応答をそのまま返す
+                    // API 側で拒否・エラーとなった場合はローカル正史をロールバックして応答を返す
                     if (!op.Success) {
                         tran.Rollback();
                         return op;
@@ -385,23 +358,12 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
                     // ------------------------------------------------------
                     // 競合保存の判定
                     // ------------------------------------------------------
-                    bool isNewSave =
-                        EqualityComparer<TKey>.Default.Equals(
-                            sendId,
-                            default
-                        );
-
-                    conflictSaved =
-                        !isNewSave &&
-                        (op.DataBranched || !EqualityComparer<TKey>.Default.Equals(
-                            op.NewID,
-                            sendId
-                        ));
+                    // API からのブランチ応答（op.DataBranched）に基づいて挙動を決定
+                    bool isNewSave = EqualityComparer<TKey>.Default.Equals(sendId, default);
+                    conflictSaved = !isNewSave && op.DataBranched;
 
                     if (conflictSaved) {
-                        Console.WriteLine(
-                            $"WORLDLINE BRANCHED : {sendId} -> {op.NewID}"
-                        );
+                        Console.WriteLine($"WORLDLINE BRANCHED : {sendId} -> {op.NewID}");
                     }
 
                     // ★ Working → Raw 反映（ローカル正史）
@@ -413,7 +375,10 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
                     //      元ID（sendId）側のアイテムは、この後のコールバック（OnDataBranchedAsync）で
                     //      マネージャー側に再構築・復元させる。
                     if (op.RawData != null) {
-                        await _UpdateDetailIDExec(newID, op.NewID, tran);
+                        if (!EqualityComparer<TKey>.Default.Equals(newID, op.NewID)) {
+                            await _UpdateDetailIDExec(newID, op.NewID, tran);
+                        }
+
                         await UpdateRawDataToTbl(op.RawData, tran);
 
                         // =======================================================
@@ -431,7 +396,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
                     tran.Commit();
 
                 } catch (Exception ex) {
-                    Console.WriteLine("SyncBaseDataObj.SaveCoreAsync ERROR:");
+                    Console.WriteLine("SyncBaseDataObj.SaveAsync ERROR:");
                     Console.WriteLine(ex.Message);
                     Console.WriteLine(ex.StackTrace);
                     tran.Rollback();
