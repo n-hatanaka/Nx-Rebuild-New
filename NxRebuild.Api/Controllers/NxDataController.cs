@@ -799,6 +799,8 @@ namespace NxRebuild.Api.Controllers {
                     });
                 }
 
+                await obj._UpdatePropertiesFromTblAsync(); // DB から最新状態を反映
+
                 // ★ ロックの延命。新規行・分岐行にはここで初めてロックが付く
                 //   （既存行のロック列は、サーバー側の JsonToTblAsync では更新されない）
                 lockst = await obj._ReWriteLockInfoAsync(tran, null, null);   // DBへ書いて延命

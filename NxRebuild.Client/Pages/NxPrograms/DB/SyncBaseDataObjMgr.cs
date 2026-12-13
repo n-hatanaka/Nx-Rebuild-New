@@ -27,8 +27,10 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
                                                             int pageIndex = 0,
                                                             CancellationToken cancellationToken = default);
         Task<NxOperationResult<TKey>> SyncData();
+        Task<NxOperationResult<TKey>> SyncData(RecordQuery? query);
         Task<NxOperationResult<TKey>> SyncOnDemandAsync(IEnumerable<TKey> targetIds);
         Task<NxOperationResult<TKey>> LoadCatalog(RecordQuery? query = null);
+        Task<NxOperationResult<TKey>> DeleteLocalCacheAsync();
     }
 
     public interface INotifyDataChanged {
@@ -719,6 +721,54 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
 
         protected virtual async Task<bool> _DeleteDataObjFromListAsync(TKey dataID, bool softDelete = false, IDbTransaction tran = null) {
             return await _baseDataObjMgr._DeleteDataObjFromListAsync(dataID, softDelete, tran);
+        }
+
+        /// <summary>
+        /// サーバー通信を行わず、手持ちのローカルキャッシュを全件削除する。
+        /// （各アイテムの _DeleteQueryExecAsync を使って Detail → Primary の順に物理削除）
+        /// </summary>
+        public virtual async Task<NxOperationResult<TKey>> DeleteLocalCacheAsync() {
+            using var _pause = await NxSyncControl.For(DBcon).PauseAsync();
+
+            if (DBcon.State != ConnectionState.Open) {
+                DBcon.Open();
+            }
+
+            using var tran = DBcon.BeginTransaction();
+
+            try {
+                var targets = _baseDataObjMgr._dataList.ToList();
+
+                foreach (var item in targets) {
+                    if (item is not ISharedDataObj<TKey> sharedObj) {
+                        throw new InvalidOperationException(
+                            $"DeleteLocalCacheAsync ERROR: '{item?.GetType().Name}' does not implement ISharedDataObj<{typeof(TKey).Name}>.");
+                    }
+
+                    var deleted = await sharedObj._DeleteQueryExecAsync(tran, softDelete: false);
+                    if (!deleted) {
+                        throw new Exception($"DeleteLocalCacheAsync ERROR: _DeleteQueryExecAsync returned false (ID={item.DataID}).");
+                    }
+                }
+
+                tran.Commit();
+
+                _baseDataObjMgr._dataList.Clear();
+                _syncRefreshedAtUtc = null;
+
+                DataChanged?.Invoke();
+
+                return new NxOperationResult<TKey> {
+                    Message = "All local cache cleared"
+                };
+            } catch (Exception ex) {
+                tran.Rollback();
+                Console.WriteLine($"DeleteLocalCacheAsync ERROR: {ex.Message}");
+                return new NxOperationResult<TKey> {
+                    OperationErrorCode = NxOperationErrorCode.Unknown,
+                    Message = $"ローカルキャッシュ削除エラー: {ex.Message}"
+                };
+            }
         }
 
         public virtual string LoadMultipleDataAsJson(List<TKey> idList)

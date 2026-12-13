@@ -171,11 +171,13 @@ namespace NxRebuild.shared {
 
                 //データ名の確認
                 var row = mst.Rows[0];
-                var result = ValidateRename(
-                    row[_nameColName]?.ToString() ?? string.Empty);
+                if (!string.IsNullOrWhiteSpace(_nameColName)) {
+                    var result = ValidateRename(
+                        row[_nameColName]?.ToString() ?? string.Empty);
 
-                if (!result.Success)
-                    return result;
+                    if (!result.Success)
+                        return result;
+                }
 
                 // 保存しようとしているデータ自身の種別を JSON から読む。
                 // サーバーの新規オブジェクトは Mgr の DataType で生成されるため、
