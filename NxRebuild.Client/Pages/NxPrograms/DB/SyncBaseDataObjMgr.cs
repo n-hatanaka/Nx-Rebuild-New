@@ -8,6 +8,7 @@ using NxRebuild.shared;
 using System.Data;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 
 namespace NxRebuild.Client.Pages.NxPrograms.DB {
     // 分割同期処理の結果
@@ -638,6 +639,37 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
             };
         }
 
+        public virtual async Task<NxOperationResult<TKey>> ChangeParentAsync(
+                IEnumerable<TKey> dataIDs, TKey newParentId, IDbTransaction tran = null) {
+            using var _pause = await NxSyncControl.For(DBcon).PauseAsync();
+
+            var cmd = new ChangeParentCommand<TKey> { DataIds = dataIDs.ToList(), NewParentId = newParentId };
+            var op = await _http.PostForResultAsync<TKey, ChangeParentCommand<TKey>>($"{ApiRoute}/ChangeParent", cmd);
+            if (!op.Success) return op;                      // 全件失敗・通信エラー（Delete と同じ扱い）
+
+            var failed = new List<TKey>(op.FailedIds ?? new());
+
+            foreach (var item in op.SyncItems) {
+                try {
+                    var raw = JsonSerializer.Deserialize<Dictionary<string, object>>(item.Data);
+                    var obj = Get(item.DataId) as ISyncBaseDataObj<TKey>;
+                    if (raw == null || obj == null || !await obj.ApplyServerRowAsync(raw)) {
+                        failed.Add(item.DataId);
+                        continue;
+                    }
+                    SetParent(obj);                          // ParentDataObj を新しい親へ付け替え
+                } catch (Exception ex) {
+                    Console.WriteLine($"ChangeParent local apply ERROR: ID={item.DataId} {ex.Message}");
+                    failed.Add(item.DataId);
+                }
+            }
+
+            return new NxOperationResult<TKey> {
+                FailedIds = failed,
+                Message = failed.Count == 0 ? "ChangeParent completed" : "Some items failed"
+            };
+        }
+
         public virtual async Task<NxOperationResult<TKey>> DeleteDataAsync(IEnumerable<TKey> dataIDs, bool softDelete = false, IDbTransaction tran = null) {
             //SyncDataの一時停止
             using var _pause = await NxSyncControl.For(DBcon).PauseAsync();
@@ -647,51 +679,12 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
             HttpResponseMessage response;
 
             //NetworkErrorHandler導入
-            response = await _http.PostAsJsonAsync(url, dataIDs);
-
-            if (!response.IsSuccessStatusCode) {
-                if (response.StatusCode == HttpStatusCode.ServiceUnavailable) {
-                    return new NxOperationResult<TKey> {
-                        OperationErrorCode = NxOperationErrorCode.HttpError,
-                        Message = "サーバーへ接続できません"
-                    };
-                }
-
-                return new NxOperationResult<TKey> {
-                    OperationErrorCode = NxOperationErrorCode.HttpError,
-                    Message = $"HTTPエラー: {response.StatusCode}"
-                };
-            }
+            var op = await _http.PostForResultAsync<TKey, IEnumerable<TKey>>($"{ApiRoute}/Delete", dataIDs);
+            if (!op.Success) return op;                      // 全件失敗・通信エラー（Delete と同じ扱い）
 
 
-            NxOperationResult<TKey>? op;
-
-            try {
-                // ★ API の NxOperationResult をそのまま取り出す
-                op = await response.Content.ReadFromJsonAsync<NxOperationResult<TKey>>();
-            } catch (Exception ex) {
-                Console.WriteLine("DeleteData ERROR: JSONパース失敗");
-                Console.WriteLine(ex.Message);
-
-                return new NxOperationResult<TKey> {
-                    OperationErrorCode = NxOperationErrorCode.ResponseParseError,
-                    Message = $"レスポンス解析エラー: {ex.Message}",
-                    FailedIds = dataIDs.ToList()
-                };
-            }
-
-            if (op == null) {
-                return new NxOperationResult<TKey> {
-                    OperationErrorCode = NxOperationErrorCode.Unknown,
-                    Message = "Delete結果が返されませんでした",
-                    FailedIds = dataIDs.ToList()
-                };
-            }
 
             // ★ API 側で失敗している場合はローカル削除は行わない
-            if (!op.Success) {
-                return op;
-            }
 
             // ★ 成功したIDだけローカルオブジェクト削除
             var failedLst = op.FailedIds ?? new List<TKey>();

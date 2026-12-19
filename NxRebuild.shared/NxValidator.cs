@@ -304,6 +304,39 @@ namespace NxRebuild.shared {
                 };
             }
         }
+
+
+        // ---------------------------------------------------------
+        // ChangeParent
+        // ---------------------------------------------------------
+        public virtual NxOperationResult<TKey> ValidateChangeParent(string? newParentId) {
+            try {
+                if (string.IsNullOrEmpty(_parentIDColName))
+                    return InvalidParent("このデータは親を持たないため移動できません");
+
+                if (DataType == NxDataType.root)
+                    return InvalidParent("ルートは移動できません");
+
+                if (string.IsNullOrWhiteSpace(newParentId))
+                    return InvalidParent("移動先が指定されていません");
+
+                if (newParentId == DataID?.ToString())
+                    return InvalidParent("自分自身の下へは移動できません");
+
+                if (newParentId == ParentID?.ToString())
+                    return InvalidParent("すでにその場所にあります");
+
+                return new NxOperationResult<TKey>();
+            } catch (Exception ex) {
+                return new NxOperationResult<TKey> {
+                    ValidationErrorCode = NxValidationErrorCode.Unknown,
+                    Message = $"例外: {ex.Message}"
+                };
+            }
+        }
+
+        private static NxOperationResult<TKey> InvalidParent(string msg) =>
+            new NxOperationResult<TKey> { ValidationErrorCode = NxValidationErrorCode.InvalidParent, Message = msg };
     }
 
 }

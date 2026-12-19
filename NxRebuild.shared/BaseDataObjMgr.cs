@@ -40,6 +40,9 @@ namespace NxRebuild.shared {
         void InsertNewDataItem(IBaseDataObj<TKey> obj);
 
         Task<NxOperationResult<TKey>> DeleteDataAsync(IEnumerable<TKey> dataIDs, bool softDelete = false, IDbTransaction tran = null);
+        Task<NxOperationResult<TKey>> ChangeParentAsync(
+                IEnumerable<TKey> dataIDs, TKey newParentId, IDbTransaction tran = null);
+
         void SetParent(IBaseDataObj<TKey> obj);
         void SetParentAll();
 
@@ -81,6 +84,8 @@ namespace NxRebuild.shared {
         string LoadMultipleDataAsJson(List<TKey> idList);
         void _RemoveFromList(IBaseDataObj<TKey> obj);
         IBaseDataObj<TKey> CreateNewDataObj(TKey? parentID);
+        Task<NxOperationResult<TKey>> ChangeParentAsync(
+        IEnumerable<TKey> dataIDs, TKey newParentId, IDbTransaction tran = null);
     }
 
     //setter → 入力許容getter → 利用時に安全性保証
@@ -720,6 +725,77 @@ namespace NxRebuild.shared {
             obj.ParentDataObj = find(pid) ?? root;
         }
 
+        // 指定したID群の親を変更する。失敗したIDは FailedIds に追加される。
+        public virtual async Task<NxOperationResult<TKey>> ChangeParentAsync(
+                IEnumerable<TKey> dataIDs, TKey newParentId, IDbTransaction tran = null) {
+
+            var ids = dataIDs.ToList();
+            var opResult = new NxOperationResult<TKey>();
+            NxOperationResult<TKey>? first = null;
+
+            void Fail(TKey id, string? name, NxOperationResult<TKey> r) {
+                opResult.FailedIds.Add(id);
+                opResult.Message += $"[{name ?? id?.ToString()}] {r.Message}{Environment.NewLine}";
+                first ??= r;
+            }
+
+            foreach (var id in ids) {
+                IBaseDataObj<TKey>? obj = null;
+                try {
+                    obj = Get(id);
+                    if (obj == null) { Fail(id, null, new() { Message = "対象が見つかりません" }); continue; }
+
+                    var v = obj._Validate(OperationType.ChangeParent, newParentId?.ToString());
+                    if (!v.Success) { Fail(id, obj.DataName, v); continue; }
+
+                    var r = await _ChangeParentInListAsync(id, newParentId, tran);
+                    if (!r.Success) Fail(id, obj.DataName, r);
+                } catch (Exception ex) {
+                    Fail(id, obj?.DataName, new() { OperationErrorCode = NxOperationErrorCode.ServerException, Message = $"例外: {ex.Message}" });
+                }
+            }
+
+            if (opResult.FailedIds.Count == 0) {
+                opResult.Message = "ChangeParent completed";
+            } else if (opResult.FailedIds.Count == ids.Count && first != null) {
+                // 全件失敗のときだけ、最初の失敗のコードを全体に載せる（呼び出し側が Success で判定できる）
+                opResult.ValidationErrorCode = first.ValidationErrorCode;
+                opResult.OperationErrorCode = first.OperationErrorCode == NxOperationErrorCode.None && first.ValidationErrorCode == NxValidationErrorCode.None
+                                                ? NxOperationErrorCode.Unknown : first.OperationErrorCode;
+            }
+            return opResult;
+        }
+
+        // 指定データの親を変更し、メモリ上の木も付け替える（_DeleteDataObjFromListAsync と同じ作り）
+        public virtual async Task<NxOperationResult<TKey>> _ChangeParentInListAsync(
+                TKey dataID, TKey newParentId, IDbTransaction tran = null) {
+
+            var target = (ISharedDataObj<TKey>?)Get(dataID);
+            if (target == null)
+                return new() { OperationErrorCode = NxOperationErrorCode.Unknown, Message = "対象が見つかりません" };
+
+            // 呼び出し側から tran を渡された場合、確定・破棄は呼び出し側の責務
+            bool ownsTran = tran == null;
+            var transaction = tran ?? DBcon.BeginTransaction();
+
+            try {
+                var chk = await target._CheckParentTargetAsync(newParentId, transaction);
+                if (!chk.Success) { if (ownsTran) transaction.Rollback(); return chk; }   // 正常系の失敗
+
+                await target._ChangeParentQueryExecAsync(newParentId, transaction);       // 0行・複数行は例外
+                await target._UpdatePropertiesFromTblAsync(transaction);                  // ParentID / UpdatedAt を反映
+
+                if (ownsTran) transaction.Commit();
+
+                SetParent((IBaseDataObj<TKey>)target);                                    // ParentDataObj を付け替え
+                return new NxOperationResult<TKey>();
+            } catch {
+                if (ownsTran) transaction.Rollback();
+                throw;                                                                    // 異常系の破綻
+            } finally {
+                if (ownsTran) transaction.Dispose();
+            }
+        }
 
 
         // 指定したID群を順次削除し、削除に失敗したIDを返す。

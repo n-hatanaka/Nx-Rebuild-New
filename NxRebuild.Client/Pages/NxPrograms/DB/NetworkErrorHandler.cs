@@ -2,7 +2,9 @@
 // Licensed under the Nexus Transformation License 1.0.
 // See LICENSE file in the project root for full license information.
 
+using NxRebuild.shared;
 using System.Net;
+using System.Net.Http.Json;
 namespace NxRebuild.Client.Pages.NxPrograms.DB {
     public static class NxHttpClientFactory {
         public static HttpClient Create() {
@@ -14,6 +16,29 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
 
             // 3. エラーハンドラをラップした HttpClient を生成して返す
             return new HttpClient(errorHandler);
+        }
+    }
+
+    public static class NxHttpExtensions {
+        public static async Task<NxOperationResult<TKey>> PostForResultAsync<TKey, TBody>(
+                this HttpClient http, string url, TBody body) {
+            var response = await http.PostAsJsonAsync(url, body);
+
+            if (!response.IsSuccessStatusCode) {
+                if (response.StatusCode == HttpStatusCode.ServiceUnavailable)
+                    return new() { OperationErrorCode = NxOperationErrorCode.HttpError, Message = "サーバーへ接続できません" };
+                try {
+                    var err = await response.Content.ReadFromJsonAsync<NxOperationResult<TKey>>();
+                    if (err != null && !err.Success) return err;
+                } catch { }
+                return new() { OperationErrorCode = NxOperationErrorCode.HttpError, Message = $"HTTPエラー: {response.StatusCode}" };
+            }
+            try {
+                return await response.Content.ReadFromJsonAsync<NxOperationResult<TKey>>()
+                       ?? new() { OperationErrorCode = NxOperationErrorCode.Unknown, Message = "結果が返されませんでした" };
+            } catch (Exception ex) {
+                return new() { OperationErrorCode = NxOperationErrorCode.ResponseParseError, Message = $"レスポンス解析エラー: {ex.Message}" };
+            }
         }
     }
 

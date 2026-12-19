@@ -26,7 +26,8 @@ namespace NxRebuild.shared {
         Rename,
         Sync,
         Import,
-        LocalEdit
+        LocalEdit,
+        ChangeParent
     }
 
 
@@ -105,6 +106,9 @@ namespace NxRebuild.shared {
 
     public interface ISharedDataObj<TKey> {
         Task<bool> _DeleteQueryExecAsync(IDbTransaction transaction, bool softDelete);
+        Task<NxOperationResult<TKey>> _CheckParentTargetAsync(TKey newParentId, IDbTransaction tran);
+        Task<bool> _ChangeParentQueryExecAsync(TKey newParentId, IDbTransaction tran);
+        Task _UpdatePropertiesFromTblAsync(IDbTransaction tran = null);
     }
 
 
@@ -113,6 +117,10 @@ namespace NxRebuild.shared {
     // 同期機能の拡張用にSyncラッパークラスを使用するため本来protectedと
     // すべきメソッドもパブリックになっているが、その様なメソッドはアンダーバー
     // が名前の先頭にあるためラッパークラス以外からはアクセスしない事
+    // 
+    // Sync、APIいずれからかしかアクセスされないメソッド、あるいは両方から
+    // アクセスされるメソッドがあり、その為に考慮された実装もあるため、
+    // 修正にはそのことを考慮して行う事。（それぞれのコードを読んだうえで）
     // -----------------------------------------------------------------
     public abstract class BaseDataObj<TKey> : IBaseDataObj<TKey>, ISharedDataObj<TKey> {
         // -------------------------------------------------------------
@@ -536,6 +544,9 @@ namespace NxRebuild.shared {
 
                     OperationType.LocalEdit =>
                         validator.ValidateLocalEdit(),
+
+                    OperationType.ChangeParent => 
+                        validator.ValidateChangeParent(arg),
 
                     _ =>
                         new NxOperationResult<TKey> {
@@ -1317,7 +1328,74 @@ namespace NxRebuild.shared {
             }
         }
 
+        // 移動先の存在・種別・循環をまとめて確認する（失敗は例外ではなく結果で返す）
+        public virtual async Task<NxOperationResult<TKey>> _CheckParentTargetAsync(TKey newParentId, IDbTransaction tran) {
+            NxOperationResult<TKey> Invalid(string msg) =>
+                new() { ValidationErrorCode = NxValidationErrorCode.InvalidParent, Message = msg };
 
+            if (EqualityComparer<TKey>.Default.Equals(newParentId, default!))
+                return new NxOperationResult<TKey>();
+
+            // ① 移動先の存在と種別（種別の保存形式に依存しないよう、C# 側で Enum.TryParse）
+            var typeSel = string.IsNullOrEmpty(_DataTypeColName) ? "NULL" : $@"""{_DataTypeColName}""";
+            var row = await DBcon.QueryFirstOrDefaultAsync<dynamic>(
+                                $@"SELECT {typeSel} AS dtype FROM ""{_primaryTableName}""
+                                    WHERE ""{TenantCodeCol}"" = @tenant AND ""{IdColName}"" = @p;",
+                new { tenant = TenantCode, p = newParentId }, tran);
+
+            if (row == null) return Invalid("移動先が見つかりません");
+
+            if (!string.IsNullOrEmpty(_DataTypeColName)) {      // 種別列があるエンティティだけフォルダ判定
+                var s = ((object?)row.dtype)?.ToString();
+                if (!Enum.TryParse<NxDataType>(s, out var t)
+                    || (t != NxDataType.root && t != NxDataType.Folder))
+                    return Invalid("フォルダ以外の下へは移動できません");
+            }
+
+            // ② 循環（新しい親の祖先をたどって自分が出てきたら NG）
+            if (await _WouldCreateCycleAsync(newParentId, tran))
+                return Invalid("自分または子孫の下へは移動できません");
+
+            return new NxOperationResult<TKey>();
+        }
+
+        public virtual async Task<bool> _ChangeParentQueryExecAsync(TKey newParentId, IDbTransaction tran) {
+            if (string.IsNullOrEmpty(ParentIDColName)) return false;
+
+            var (whereClause, param) = BuildWhere();
+            param["parent"] = newParentId;
+            param["update_at"] = DateTime.UtcNow;   // 差分同期は UpdatedAt を見るので必ず更新
+
+            string sql = $@"UPDATE ""{_primaryTableName}""
+                    SET ""{ParentIDColName}"" = @parent, ""{UpdatedAtCol}"" = @update_at
+                    WHERE {whereClause};";
+            var rows = await DBcon.ExecuteAsync(sql, param, tran);
+            if (rows != 1) throw new Exception($"_ChangeParentQueryExecAsync ERROR: {rows} rows updated");
+            return true;
+        }
+
+        // 循環チェック
+        // true = 移動すると循環する（自分自身の下、または自分の子孫の下へ移動しようとしている）
+        public virtual async Task<bool> _WouldCreateCycleAsync(TKey newParentId, IDbTransaction? tran = null) {
+            if (string.IsNullOrEmpty(ParentIDColName))
+                    return false;
+            if (EqualityComparer<TKey>.Default.Equals(newParentId, default!))
+                return false;
+            
+            //UNION（ALL ではなく）にしているのは、すでに壊れたデータがあっても無限ループしないようにするため
+            string sql = $@"
+                            WITH RECURSIVE anc(id, pid) AS (
+                                SELECT ""{IdColName}"", ""{ParentIDColName}"" FROM ""{_primaryTableName}""
+                                 WHERE ""{TenantCodeCol}"" = @tenant AND ""{IdColName}"" = @newParent
+                                UNION
+                                SELECT t.""{IdColName}"", t.""{ParentIDColName}"" FROM ""{_primaryTableName}"" t
+                                  JOIN anc ON t.""{IdColName}"" = anc.pid AND t.""{TenantCodeCol}"" = @tenant
+                            )
+                            SELECT COUNT(*) FROM anc WHERE id = @self;";
+            var n = await DBcon.ExecuteScalarAsync<int>(sql,
+                new { tenant = TenantCode, newParent = newParentId, self = DataID }, tran);
+            return n > 0;
+        }
 
 
         // データベースから最新のプロパティを取得して _rawData に反映する

@@ -364,6 +364,9 @@ namespace NxRebuild.Api.Controllers {
                                         [FromBody] List<TKey> dataLst,
                                         [FromQuery] bool softDelete = false) {
             try {
+                if (dataLst.Count == 0)
+                    return Ok(new NxOperationResult<TKey> { Message = "対象がありません" });
+
                 var q = new RecordQuery();
                 q.TargetIds = dataLst.Cast<object>().ToList(); ;   // ★ IDリストを世界線にセット
 
@@ -886,6 +889,16 @@ namespace NxRebuild.Api.Controllers {
             return _dataObjMgr._GenerateDataID();
         }
 
+        //ename と共通のロック確認を protected のヘルパーに切り出す
+        protected NxOperationResult<TKey>? CheckNoActiveLock(BaseDataObj<TKey> o) {
+            var by = o.LockerID; var at = o.LockedAt;
+            bool active = by != Guid.Empty && at != DateTime.MinValue && DateTime.UtcNow - at < _lockTimeOut;
+            if (!active) return null;
+            return new NxOperationResult<TKey> {
+                ValidationErrorCode = NxValidationErrorCode.LockedByOther,
+                Message = (_userID.HasValue && by == _userID.Value) ? "編集中のため移動できません" : "他のユーザーがロック中です"
+            };
+        }
 
         [HttpPost("ReName/{dataId}")]
         public virtual async Task<IActionResult> ReName(TKey dataId, [FromBody] string newName) {
@@ -902,22 +915,10 @@ namespace NxRebuild.Api.Controllers {
                         OperationErrorCode = NxOperationErrorCode.ServerException,
                         Message = "Data not found"
                     });
-                
-                // ①' 有効なロックが既にあればリネーム不可（自分の編集ロックも含む）
-                var lockedBy = dataObj.LockerID;
-                var lockedAt = dataObj.LockedAt;
-                bool lockActive = lockedBy != Guid.Empty
-                                  && lockedAt != DateTime.MinValue
-                                  && DateTime.UtcNow - lockedAt < _lockTimeOut;
 
-                if (lockActive) {
-                    return BadRequest(new NxOperationResult<TKey> {
-                        ValidationErrorCode = NxValidationErrorCode.LockedByOther,
-                        Message = (_userID.HasValue && lockedBy == _userID.Value)
-                            ? "編集中のため名前を変更できません"
-                            : "他のユーザーがロック中です"
-                    });
-                }
+                // ①' 有効なロックが既にあればリネーム不可（自分の編集ロックも含む）
+                var lk = CheckNoActiveLock(dataObj);
+                if (lk != null) return BadRequest(lk);
 
                 // ② ローカルバリデーション（UI側と同型）
                 var v = dataObj._Validate(OperationType.Rename, newName);
@@ -971,6 +972,83 @@ namespace NxRebuild.Api.Controllers {
                 return BadRequest(new NxOperationResult<TKey> {
                     OperationErrorCode = NxOperationErrorCode.ServerException,
                     Message = ex.Message
+                });
+            }
+        }
+
+        [HttpPost("ChangeParent")]
+        public virtual async Task<IActionResult> ChangeParent([FromBody] ChangeParentCommand<TKey> cmd) {
+            try {
+                if (cmd?.DataIds == null || cmd.DataIds.Count == 0)
+                    return Ok(new NxOperationResult<TKey> { Message = "対象がありません" });
+
+                var q = new RecordQuery { TargetIds = cmd.DataIds.Cast<object>().ToList() };
+                await CreateObjMgrAsync(q);
+
+                var failedIds = new List<TKey>();
+                var moved = new List<SyncItem<TKey>>();
+                NxOperationResult<TKey>? firstFailure = null;
+
+                void Fail(TKey id, NxOperationResult<TKey> r) {
+                    if (r.Success) r.OperationErrorCode = NxOperationErrorCode.Unknown;   // 全件失敗のとき必ずエラーに見えるように
+                    failedIds.Add(id);
+                    firstFailure ??= r;
+                }
+
+                foreach (var dataId in cmd.DataIds) {
+                    try {
+                        var obj = (BaseDataObj<TKey>)_dataObjMgr.Get(dataId);
+                        if (obj == null) { Fail(dataId, new() { Message = "対象が見つかりません" }); continue; }
+
+                        var lk = CheckNoActiveLock(obj);                  // 自分が編集中・他人ロック中は不可
+                        if (lk != null) { Fail(dataId, lk); continue; }
+
+                        var v = obj._Validate(OperationType.ChangeParent, cmd.NewParentId?.ToString());
+                        if (!v.Success) { Fail(dataId, v); continue; }
+
+                        var lockst = await obj._SetLockAsync();
+                        if (!lockst.CanEdit || lockst.Result != LockResult.Success) {
+                            Fail(dataId, new() {
+                                ValidationErrorCode = NxValidationErrorCode.LockedByOther,
+                                Message = "他のユーザーが編集中です"
+                            });
+                            continue;
+                        }
+
+                        NxOperationResult<TKey> r;
+                        try {
+                            using (var tran = _db.BeginTransaction()) {
+                                var res = await _dataObjMgr.ChangeParentAsync(new[] { dataId }, cmd.NewParentId, tran);
+                                if (res.Success) tran.Commit();            // 失敗なら未コミットのまま抜けて自動ロールバック
+                                r = res;
+                            }
+                        } finally {
+                            await obj._SetUnLockAsync();
+                        }
+                        if (!r.Success) { Fail(dataId, r); continue; }
+
+                        await obj._UpdatePropertiesFromTblAsync();        // 解除後のロック列を反映
+                        moved.Add(new SyncItem<TKey> {
+                            DataId = dataId,
+                            Data = JsonSerializer.Serialize(obj._rawData)  // 主テーブルの1行だけ
+                        });
+                    } catch (Exception ex) {
+                        Fail(dataId, new() { OperationErrorCode = NxOperationErrorCode.ServerException, Message = ex.Message });
+                    }
+                }
+
+                bool allFailed = failedIds.Count > 0 && failedIds.Count == cmd.DataIds.Count;
+                return Ok(new NxOperationResult<TKey> {
+                    FailedIds = failedIds,
+                    SyncItems = moved,
+                    ValidationErrorCode = allFailed ? firstFailure!.ValidationErrorCode : NxValidationErrorCode.None,
+                    OperationErrorCode = allFailed ? firstFailure!.OperationErrorCode : NxOperationErrorCode.None,
+                    Message = failedIds.Count == 0 ? "ChangeParent completed" : (firstFailure?.Message ?? "Some items failed")
+                });
+            } catch (Exception ex) {
+                return BadRequest(new NxOperationResult<TKey> {
+                    OperationErrorCode = NxOperationErrorCode.ServerException,
+                    Message = $"ChangeParent failed: {ex.Message}"
                 });
             }
         }

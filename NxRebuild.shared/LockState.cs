@@ -14,6 +14,12 @@ namespace NxRebuild.shared {
         public bool doLock { get; set; } = false;   // true=ロック, false=アンロック
     }
 
+    // ツリー構造上の親子関係を変更するリクエスト用 DTO
+    public class ChangeParentCommand<TKey> {
+        public List<TKey> DataIds { get; set; } = new();
+        public TKey NewParentId { get; set; } = default!;
+    }
+
     public enum LockResult {
         Success,        // ロック確保成功
         LockedByOther,  // 他人がロック中

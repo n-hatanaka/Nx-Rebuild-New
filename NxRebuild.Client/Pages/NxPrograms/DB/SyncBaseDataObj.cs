@@ -5,9 +5,11 @@
 using Dapper;
 using NxRebuild.Client.Pages.Auth;
 using NxRebuild.shared;
+using SQLitePCL;
 using System.Data;
 using System.Net;
 using System.Net.Http.Json;
+using static MudBlazor.CategoryTypes;
 
 namespace NxRebuild.Client.Pages.NxPrograms.DB {
 
@@ -19,6 +21,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
         //   マネージャー側で再構築・復元させるための非同期コールバック。
         //   SyncBaseDataObj が Mgr の具象型に依存（相互参照）しないための受け口。
         Func<TKey, Task>? OnDataBranchedAsync { get; set; }
+        Task<bool> ApplyServerRowAsync(Dictionary<string, object> raw);
 
     }
 
@@ -812,6 +815,25 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
         }
 
 
+        protected async Task<NxOperationResult<TKey>> PostForResultAsync<TBody>(string url, TBody body) {
+            var response = await Http.PostAsJsonAsync(url, body);
+
+            if (!response.IsSuccessStatusCode) {
+                if (response.StatusCode == HttpStatusCode.ServiceUnavailable)
+                    return new() { OperationErrorCode = NxOperationErrorCode.HttpError, Message = "サーバーへ接続できません" };
+                try {   // 業務エラーは本文に入っている。読めなければ汎用エラーへ
+                    var err = await response.Content.ReadFromJsonAsync<NxOperationResult<TKey>>();
+                    if (err != null && !err.Success) return err;
+                } catch { }
+                return new() { OperationErrorCode = NxOperationErrorCode.HttpError, Message = $"HTTPエラー: {response.StatusCode}" };
+            }
+            try {
+                return await response.Content.ReadFromJsonAsync<NxOperationResult<TKey>>()
+                       ?? new() { OperationErrorCode = NxOperationErrorCode.Unknown, Message = "結果が返されませんでした" };
+            } catch (Exception ex) {
+                return new() { OperationErrorCode = NxOperationErrorCode.ResponseParseError, Message = $"レスポンス解析エラー: {ex.Message}" };
+            }
+        }
 
         public virtual async Task<NxOperationResult<TKey>> ReNameAsync(string newName) {
             //SyncDataの一時停止
@@ -824,40 +846,9 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
 
             // Sync世界線 → API呼び出し
             var url = $"{ApiRoute}/ReName/{DataID}";
-            HttpResponseMessage response = await Http.PostAsJsonAsync(url, newName);
 
-            if (!response.IsSuccessStatusCode) {
-                if (response.StatusCode == HttpStatusCode.ServiceUnavailable) {
-                    return new NxOperationResult<TKey> {
-                        OperationErrorCode = NxOperationErrorCode.HttpError,
-                        Message = "サーバーへ接続できません"
-                    };
-                }
-                
-                try { 
-                    var err = await response.Content.ReadFromJsonAsync<NxOperationResult<TKey>>();
-                    if (err != null && !err.Success) return err;
-                } catch (Exception ex) {
-                    // ★ JSON パース失敗（サーバー側の異常応答）
-                    return new NxOperationResult<TKey> {
-                        OperationErrorCode = NxOperationErrorCode.ResponseParseError,
-                        Message = $"レスポンス解析エラー: {ex.Message}"
-                    };
-                }
-
-            return new NxOperationResult<TKey> {
-                    OperationErrorCode = NxOperationErrorCode.HttpError,
-                    Message = $"HTTPエラー: {response.StatusCode}"
-                };
-            }
-            NxOperationResult<TKey>? op;
-            op = await response.Content.ReadFromJsonAsync<NxOperationResult<TKey>>();
-            if (op == null) {
-                return new NxOperationResult<TKey> {
-                    OperationErrorCode = NxOperationErrorCode.Unknown,
-                    Message = "Rename結果が返されませんでした"
-                };
-            }
+            var op = await PostForResultAsync(url, newName);
+            if (!op.Success) return op;
 
             // ★ API 側でエラーならそのまま返す
             if (!op.Success)
@@ -887,6 +878,33 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
             };
         }
 
+        //ツリー構造上の親子関係を変更する。子の親IDを更新する。DELETEしないのでFKが壊れない。
+        public virtual async Task<NxOperationResult<TKey>> ChangeParentAsync(TKey newParentId) {
+            using var _pause = await NxSyncControl.For(DBcon).PauseAsync();
+
+            var v = _Validate(OperationType.ChangeParent, newParentId?.ToString());
+            if (!v.Success) return v;
+
+            var op = await PostForResultAsync($"{ApiRoute}/ChangeParent/{DataID}", newParentId);
+            if (!op.Success) return op;
+
+            try {
+                var item = op.SyncItems?.FirstOrDefault(x => EqualityComparer<TKey>.Default.Equals(x.DataId, DataID))
+                                           ?? op.SyncItems?.FirstOrDefault();
+                if (item != null && !string.IsNullOrEmpty(item.Data)) {                
+                    var raw = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object>>(item.Data);
+                    if (raw == null || !await UpdateRawDataToTbl(raw, null))
+                         return new() { OperationErrorCode = NxOperationErrorCode.DbError, Message = "ChangeParentAsync:ローカルDBの更新に失敗しました" };
+
+                } else if (op.RawData is { Count: > 0 }) {
+                    if (!await UpdateRawDataToTbl(op.RawData, null))
+                        return new() { OperationErrorCode = NxOperationErrorCode.DbError, Message = "ChangeParentAsync:ローカルDBの更新に失敗しました" };
+                }
+            } catch (Exception ex) {
+                return new() { OperationErrorCode = NxOperationErrorCode.DbError, Message = $"ChangeParentAsync:ローカルDB更新中に例外: {ex.Message}" };
+            }
+            return new() { RawData = op.RawData, Message = "ChangeParent completed" };
+        }
 
         //何かしらの更新をした時にサーバーから返ってきたメタデータ（primaryTblName）を更新する際に使用する。
         //例えばRenameとか
@@ -959,6 +977,15 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
         public virtual async Task<bool> _DeleteQueryExecAsync(IDbTransaction transaction, bool softDelete)
                                                 => await _dataObj._DeleteQueryExecAsync(transaction, softDelete);
 
+        public virtual async Task _UpdatePropertiesFromTblAsync(IDbTransaction tran = null)
+                                => await _dataObj._UpdatePropertiesFromTblAsync(tran);
+        public virtual async Task<NxOperationResult<TKey>> _CheckParentTargetAsync(TKey id, IDbTransaction tran)
+                                        => await _dataObj._CheckParentTargetAsync(id, tran);
+        public virtual async Task<bool> _ChangeParentQueryExecAsync(TKey id, IDbTransaction tran)
+                                        => await _dataObj._ChangeParentQueryExecAsync(id, tran);
+
+        public virtual async Task<bool> ApplyServerRowAsync(Dictionary<string, object> raw)
+                                                => await UpdateRawDataToTbl(raw, null);
 
         //クライアント内でのDataObj間のデータコピー。
         //実装は具象クラスで行う。サーバーへの保存を忘れないように。
