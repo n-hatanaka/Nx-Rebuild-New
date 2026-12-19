@@ -1,4 +1,8 @@
-﻿using System.Net;
+﻿// Copyright (c) 2026 Akino n-hatanaka
+// Licensed under the Nexus Transformation License 1.0.
+// See LICENSE file in the project root for full license information.
+
+using System.Net;
 namespace NxRebuild.Client.Pages.NxPrograms.DB {
     public static class NxHttpClientFactory {
         public static HttpClient Create() {

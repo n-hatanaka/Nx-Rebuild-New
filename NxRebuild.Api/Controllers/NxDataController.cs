@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Akino n-hatanaka
+// Licensed under the Nexus Transformation License 1.0.
+// See LICENSE file in the project root for full license information.
+
 using Dapper;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;

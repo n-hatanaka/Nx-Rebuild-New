@@ -1,4 +1,8 @@
-﻿using NxRebuild.shared;
+﻿// Copyright (c) 2026 Akino n-hatanaka
+// Licensed under the Nexus Transformation License 1.0.
+// See LICENSE file in the project root for full license information.
+
+using NxRebuild.shared;
 
 namespace NxRebuild.Client.Pages.NxPrograms.DB {
 

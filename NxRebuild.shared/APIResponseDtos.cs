@@ -1,4 +1,7 @@
-﻿
+﻿// Copyright (c) 2026 Akino n-hatanaka
+// Licensed under the Nexus Transformation License 1.0.
+// See LICENSE file in the project root for full license information.
+
 namespace NxRebuild.shared {
     public enum NxOperationErrorCode {
         None = 0,

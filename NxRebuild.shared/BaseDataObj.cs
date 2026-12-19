@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Akino n-hatanaka
+// Licensed under the Nexus Transformation License 1.0.
+// See LICENSE file in the project root for full license information.
+
 // #define NX_DEBUG_TRACE ←　DebugLocationメソッドでコンソール出力を有効化
 
 using System.Runtime.CompilerServices;

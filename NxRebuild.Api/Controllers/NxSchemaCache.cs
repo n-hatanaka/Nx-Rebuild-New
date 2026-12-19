@@ -1,4 +1,8 @@
-﻿using NxRebuild.Api.Schema;
+﻿// Copyright (c) 2026 Akino n-hatanaka
+// Licensed under the Nexus Transformation License 1.0.
+// See LICENSE file in the project root for full license information.
+
+using NxRebuild.Api.Schema;
 using NxRebuild.shared;
 
 namespace NxRebuild.Api.Controllers {
