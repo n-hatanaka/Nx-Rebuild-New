@@ -493,41 +493,7 @@ namespace NxRebuild.shared {
 
 
 
-
-
-        /// <summary>
-        /// 【役割】
-        ///   - このエンティティに関する業務ロジック（削除禁止・名前重複禁止など）を
-        ///     “エンティティ自身” に閉じ込めるための唯一の入口。
-        ///   - Nx 基盤側は、Save / Delete / Rename / Sync / Import / LocalEdit など
-        ///     すべての操作の直前で必ずこのメソッドを呼び出し、
-        ///     「この操作（OperationType）を実行してよいか？」を判定する。
-        ///   - 具象クラスは必要に応じて override し、
-        ///     自身固有の規則を NxValidator に追加することで、
-        ///     正本・ローカル・同期の各世界線で同じ規則が発火する。
-        ///
-        /// 【設計思想】
-        ///   - 規則違反時は例外を投げず、NxOperationResult を返すことで
-        ///     世界線の外へ例外を漏らさずに因果を閉じる。
-        ///   - NxOperationResult は ValidationErrorCode と OperationErrorCode を持ち、
-        ///     UI・API・Sync のどの世界線でも同じ形式で扱える。
-        ///   - BaseDataObj は抽象核であり、規則の中身は NxValidator に委譲する。
-        ///     これにより循環依存を避け、抽象構造を汚さない。
-        ///
-        /// 【発火ポイント】
-        ///   - Save / Delete / Rename / Import / Sync など、
-        ///     正本世界線に影響する操作の直前で必ず発火する。
-        ///   - WASM ローカル側の CRUD（working テーブル操作）は「作業用世界線」であり、
-        ///     正本ではないため _Validate は発火しない。
-        ///   - クライアント側で唯一 _Validate が発火するのは DataOpenAsync（編集開始）時で、
-        ///     これはロック状態と整合性を取るための軽量チェックに限定される。
-        ///
-        /// 【結果】
-        ///   - 正本の整合性は NxValidator によって一元的に保証され、
-        ///     クライアント側は高速なローカル編集に専念できる。
-        ///   - すべての世界線（Base / Sync / API / UI）が同じ NxOperationResult を共有し、
-        ///     規則が漏れず、二重発火せず、整合性が保たれる。
-        /// </summary>
+        //バリデーションは別クラス。NxValidatorで行う。
         protected virtual NxValidator<TKey> CreateValidator(IBaseDataObj<TKey> IBaseDataObj, string? validData = null) {
             return new NxValidator<TKey>(this, validData);
         }
@@ -1279,10 +1245,6 @@ namespace NxRebuild.shared {
                 DebugLocation(); // ← Server用F9
             }
 #endif
-            // 1. バリデーション
-            var v = _Validate(OperationType.Rename, newName);
-            if (!v.Success)
-                return v;
 
             IDbTransaction transaction = DBcon.BeginTransaction();
 
@@ -1913,21 +1875,6 @@ namespace NxRebuild.shared {
         public virtual async Task<LockStatus> _SetUnLockAsync() {
 
             return await WriteLockInfoAsync(false);
-        }
-        // =======================================================
-        //データロック状態設定メソッド。
-        // ======================================================
-        protected virtual async Task<LockStatus> SetLockStatusAsync(bool doLock) {
-            var result = await WriteLockInfoAsync(doLock);
-
-            var nowupdate_at = result.Locked_at ?? DateTime.MinValue;
-            // UIへの反映
-            _SetProperties(new Dictionary<string, object> {
-                [LockedAtCol] = DateTime.UtcNow,
-                [LockedByCol] = result.LockedByUserId
-            });
-
-            return result;
         }
 
         // ロック状態をDBに反映する

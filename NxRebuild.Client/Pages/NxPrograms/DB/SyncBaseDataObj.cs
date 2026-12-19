@@ -708,7 +708,12 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
             await _dataObj._UpdatePropertiesFromTblAsync();
 
             // ⑥ 編集モードへ（DataOpen）
-            await _dataObj.DataOpenAsync();
+            var r = await _dataObj.DataOpenAsync();
+            if (!r.Success) return new NxOperationResult<TKey> {
+                OperationErrorCode = r.OperationErrorCode,
+                Message = r.Message,
+                LockStatus = lockStatus   // サーバー側は取得済みなので、必要なら呼び出し側で解除
+            };
 
             // ⑨ NxOperationResult として返す（LockStatus を含む）
             return new NxOperationResult<TKey> {
@@ -786,8 +791,8 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
             }
 
             try {
-                // ④ ロック解除成功後に DataCloseAsync 実行
-                await _dataObj.DataCloseAsync(); //ここでローカルのロック情報も削除される
+                // ④ ロック解除成功後に DataCloseAsync 実行（ローカルのロック情報も削除される）
+                await _dataObj.DataCloseAsync(); //あとで同期されるのでエラーがあっても無視する。
 
                 // ⑤ UIとDBのローカル状態を反映（MinValue は使わない）
                 await _UpdatePropertiesFromTblAsync();
@@ -818,10 +823,8 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
                 return v;
 
             // Sync世界線 → API呼び出し
-            var url = $"{ApiRoute}/ReName/{DataID}/{newName}";
-            HttpResponseMessage response;
-
-            response = await Http.PostAsync(url, null);
+            var url = $"{ApiRoute}/ReName/{DataID}";
+            HttpResponseMessage response = await Http.PostAsJsonAsync(url, newName);
 
             if (!response.IsSuccessStatusCode) {
                 if (response.StatusCode == HttpStatusCode.ServiceUnavailable) {
@@ -830,25 +833,25 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
                         Message = "サーバーへ接続できません"
                     };
                 }
+                
+                try { 
+                    var err = await response.Content.ReadFromJsonAsync<NxOperationResult<TKey>>();
+                    if (err != null && !err.Success) return err;
+                } catch (Exception ex) {
+                    // ★ JSON パース失敗（サーバー側の異常応答）
+                    return new NxOperationResult<TKey> {
+                        OperationErrorCode = NxOperationErrorCode.ResponseParseError,
+                        Message = $"レスポンス解析エラー: {ex.Message}"
+                    };
+                }
 
-                return new NxOperationResult<TKey> {
+            return new NxOperationResult<TKey> {
                     OperationErrorCode = NxOperationErrorCode.HttpError,
                     Message = $"HTTPエラー: {response.StatusCode}"
                 };
             }
             NxOperationResult<TKey>? op;
-
-            try {
-                // ★ API（正本）を取得
-                op = await response.Content.ReadFromJsonAsync<NxOperationResult<TKey>>();
-            } catch (Exception ex) {
-                // ★ JSON パース失敗（サーバー側の異常応答）
-                return new NxOperationResult<TKey> {
-                    OperationErrorCode = NxOperationErrorCode.ResponseParseError,
-                    Message = $"レスポンス解析エラー: {ex.Message}"
-                };
-            }
-
+            op = await response.Content.ReadFromJsonAsync<NxOperationResult<TKey>>();
             if (op == null) {
                 return new NxOperationResult<TKey> {
                     OperationErrorCode = NxOperationErrorCode.Unknown,

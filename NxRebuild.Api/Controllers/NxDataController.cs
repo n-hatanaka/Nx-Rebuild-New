@@ -39,6 +39,7 @@ namespace NxRebuild.Api.Controllers {
         protected string _lockedAtCol;
         protected string _lockedByCol;
         protected string _dataTypeCol;
+        private readonly TimeSpan _lockTimeOut; //ロックタイムアウト時間
 
         protected Guid _tenantCode;//テナントコード
         protected ApplicationUser _user;
@@ -61,8 +62,10 @@ namespace NxRebuild.Api.Controllers {
             _nameColName = meta.NameCol;
             _tenantCodeCol = meta.TenantCodeCol;
             _updatedAtCol = meta.UpdatedAtCol;
+            
             _lockedAtCol = meta.LockedAtCol;
             _lockedByCol = meta.LockedByCol;
+            _lockTimeOut = TimeSpan.FromSeconds(meta.LockTimeOutSec);
 
             _idColName = meta.IdCol;
             _parentIdCol = meta.ParentIDCol;
@@ -884,65 +887,92 @@ namespace NxRebuild.Api.Controllers {
         }
 
 
-        [HttpPost("ReName/{dataId}/{newName}")]
-        public virtual async Task<IActionResult> ReName(TKey dataId, string newName) {
-            var q = new RecordQuery();
-            q.TargetIds = new List<object> { dataId };
-            await CreateObjMgrAsync(q);
+        [HttpPost("ReName/{dataId}")]
+        public virtual async Task<IActionResult> ReName(TKey dataId, [FromBody] string newName) {
+            try {
+                var q = new RecordQuery();
+                q.TargetIds = new List<object> { dataId };
+                await CreateObjMgrAsync(q);
 
-            // ① DataObj を取得
-            var dataObj = (BaseDataObj<TKey>)_dataObjMgr.Get(dataId);
+                // ① DataObj を取得
+                var dataObj = (BaseDataObj<TKey>)_dataObjMgr.Get(dataId);
 
-            if (dataObj == null)
+                if (dataObj == null)
+                    return BadRequest(new NxOperationResult<TKey> {
+                        OperationErrorCode = NxOperationErrorCode.ServerException,
+                        Message = "Data not found"
+                    });
+                
+                // ①' 有効なロックが既にあればリネーム不可（自分の編集ロックも含む）
+                var lockedBy = dataObj.LockerID;
+                var lockedAt = dataObj.LockedAt;
+                bool lockActive = lockedBy != Guid.Empty
+                                  && lockedAt != DateTime.MinValue
+                                  && DateTime.UtcNow - lockedAt < _lockTimeOut;
+
+                if (lockActive) {
+                    return BadRequest(new NxOperationResult<TKey> {
+                        ValidationErrorCode = NxValidationErrorCode.LockedByOther,
+                        Message = (_userID.HasValue && lockedBy == _userID.Value)
+                            ? "編集中のため名前を変更できません"
+                            : "他のユーザーがロック中です"
+                    });
+                }
+
+                // ② ローカルバリデーション（UI側と同型）
+                var v = dataObj._Validate(OperationType.Rename, newName);
+                if (!v.Success)
+                    return BadRequest(v);
+
+                // ③ ロック要求（冪等性保証）    
+                var lockst = await dataObj._SetLockAsync();
+
+                // ④ ロック確認
+                if (lockst.HasError)
+                    return BadRequest(new NxOperationResult<TKey> {
+                        OperationErrorCode = NxOperationErrorCode.ServerException,
+                        Message = lockst.ErrorMessage
+                    });
+
+                if (!lockst.IsTimeValid)
+                    return BadRequest(new NxOperationResult<TKey> {
+                        OperationErrorCode = NxOperationErrorCode.ServerException,
+                        Message = "Lock expired"
+                    });
+
+                if (!lockst.IsMine)
+                    return BadRequest(new NxOperationResult<TKey> {
+                        ValidationErrorCode = NxValidationErrorCode.LockedByOther,
+                        Message = "Locked by another user"
+                    });
+
+                // ⑤ 名前変更（内部で DB 更新まで完結）
+                NxOperationResult<TKey> renameResult;
+                try {
+                    renameResult = await dataObj.ReNameAsync(newName);
+                } finally {
+                    // ⑥ ロック解除（成功/失敗に関わらず必ず）
+                    await dataObj._SetUnLockAsync();
+                }
+
+                // ⑦ 結果返却
+                if (!renameResult.Success)
+                    return BadRequest(renameResult);
+
+
+                await dataObj._UpdatePropertiesFromTblAsync(); // DB から最新状態を反映(これやっとかないとクライアントに反映されない
+
+                return Ok(new NxOperationResult<TKey> {
+                    RawData = dataObj._rawData,
+                    UpdateAt = dataObj.UpdatedAt.ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
+                });
+            
+            } catch (Exception ex) {
                 return BadRequest(new NxOperationResult<TKey> {
                     OperationErrorCode = NxOperationErrorCode.ServerException,
-                    Message = "Data not found"
+                    Message = ex.Message
                 });
-
-            // ② ローカルバリデーション（UI側と同型）
-            var v = dataObj._Validate(OperationType.Rename, newName);
-            if (!v.Success)
-                return BadRequest(v);
-
-            // ③ ロック要求（冪等性保証）    
-            var lockst = await dataObj._SetLockAsync();
-
-            // ④ ロック確認
-            if (lockst.HasError)
-                return BadRequest(new NxOperationResult<TKey> {
-                    OperationErrorCode = NxOperationErrorCode.ServerException,
-                    Message = lockst.ErrorMessage
-                });
-
-            if (!lockst.IsTimeValid)
-                return BadRequest(new NxOperationResult<TKey> {
-                    OperationErrorCode = NxOperationErrorCode.ServerException,
-                    Message = "Lock expired"
-                });
-
-            if (!lockst.IsMine)
-                return BadRequest(new NxOperationResult<TKey> {
-                    ValidationErrorCode = NxValidationErrorCode.LockedByOther,
-                    Message = "Locked by another user"
-                });
-
-            // ⑤ 名前変更（内部で DB 更新まで完結）
-            var renameResult = await dataObj.ReNameAsync(newName);
-
-            // ⑥ ロック解除（成功/失敗に関わらず必ず）
-            await dataObj._SetUnLockAsync();
-
-            // ⑦ 結果返却
-            if (!renameResult.Success)
-                return BadRequest(renameResult);
-
-
-            await dataObj._UpdatePropertiesFromTblAsync(); // DB から最新状態を反映(これやっとかないとクライアントに反映されない
-
-            return Ok(new NxOperationResult<TKey> {
-                RawData = dataObj._rawData,
-                UpdateAt = dataObj.UpdatedAt.ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
-            });
+            }
         }
     }
 }
