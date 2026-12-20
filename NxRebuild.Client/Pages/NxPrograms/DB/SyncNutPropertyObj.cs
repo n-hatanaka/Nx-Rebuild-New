@@ -59,7 +59,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
             var url = $"{ApiRoute}/Visible/{DataID}/{NewVal}";
             HttpResponseMessage response;
             try {
-                response = await Http.PostAsync(url, null);
+                response = await _http.PostAsync(url, null);
             } catch {
                 return false; // 通信失敗
             }

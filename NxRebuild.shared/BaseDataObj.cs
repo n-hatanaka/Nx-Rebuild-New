@@ -159,6 +159,10 @@ namespace NxRebuild.shared {
             _w_primaryTblName = meta.WorkPriTable;
             _w_detailTblList = Clean(meta.WorkDtlTblList);
             _datatype = meta.DataType;
+
+            // Mgr のジェネリック制約（where TBase : new()）で生成するため、
+            // コンストラクタに引数を渡せない。
+            // DBcon などの初期値は、生成後に設定する
         }
 
 

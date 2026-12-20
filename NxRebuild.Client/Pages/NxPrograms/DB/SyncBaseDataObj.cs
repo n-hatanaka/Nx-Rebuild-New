@@ -5,16 +5,15 @@
 using Dapper;
 using NxRebuild.Client.Pages.Auth;
 using NxRebuild.shared;
-using SQLitePCL;
 using System.Data;
 using System.Net;
 using System.Net.Http.Json;
-using static MudBlazor.CategoryTypes;
+using static System.Net.WebRequestMethods;
 
 namespace NxRebuild.Client.Pages.NxPrograms.DB {
 
     public interface ISyncBaseDataObj<TKey> : IBaseDataObj<TKey> {
-        HttpClient Http { get; set; }
+        HttpClient _http { get; set; }
         CustomAuthStateProvider Auth { get; set; }
 
         // ★ 分岐保存発生時に、元ID（SendID）側のアイテムを
@@ -39,7 +38,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
         public string LockedAtCol => _dataObj.LockedAtCol;
         public string LockedByCol => _dataObj.LockedByCol;
         public string TenantCodeCol => _dataObj.TenantCodeCol;
-        public HttpClient Http { get; set; }
+        public HttpClient _http { get; set; }
         public CustomAuthStateProvider Auth { get; set; }
 
         // ★ 分岐保存発生時のコールバック（SyncBaseDataObjMgr での生成時に配線される）
@@ -70,6 +69,10 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
         protected void _Validate(OperationType operationType) => _dataObj._Validate(operationType);
 
         public SyncBaseDataObj() {
+            // Mgr のジェネリック制約（where TSync : new()）で生成するため、
+            // コンストラクタに引数を渡せない。
+            // Http / Auth / _dataObj / DBcon などの初期値は、生成後に
+            // SyncBaseDataObjMgr.CreateSyncWrapper が設定する。
         }
 
 
@@ -318,7 +321,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
 
                     HttpResponseMessage response;
 
-                    response = await Http.PostAsJsonAsync(url, postJson);
+                    response = await _http.PostAsJsonAsync(url, postJson);
 
                     if (!response.IsSuccessStatusCode) {
                         tran.Rollback();
@@ -473,7 +476,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
             HttpResponseMessage response;
 
 
-            response = await Http.PostAsJsonAsync(url, req);
+            response = await _http.PostAsJsonAsync(url, req);
 
             if (!response.IsSuccessStatusCode) {
                 if (response.StatusCode == HttpStatusCode.ServiceUnavailable) {
@@ -558,7 +561,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
 
             HttpResponseMessage response;
 
-            response = await Http.PostAsJsonAsync(url, req);
+            response = await _http.PostAsJsonAsync(url, req);
 
             if (!response.IsSuccessStatusCode) {
                 if (response.StatusCode == HttpStatusCode.ServiceUnavailable) {
@@ -634,7 +637,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
             var apiUrl = $"{ApiRoute}/DataOpenLatest";
 
             response =
-                await Http.PostAsJsonAsync(apiUrl, DataID);
+                await _http.PostAsJsonAsync(apiUrl, DataID);
 
             if (!response.IsSuccessStatusCode) {
                 if (response.StatusCode == HttpStatusCode.ServiceUnavailable) {
@@ -747,7 +750,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
 
             HttpResponseMessage response;
 
-            response = await Http.PostAsJsonAsync(url, req);
+            response = await _http.PostAsJsonAsync(url, req);
 
             if (!response.IsSuccessStatusCode) {
                 if (response.StatusCode == HttpStatusCode.ServiceUnavailable) {
@@ -815,25 +818,6 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
         }
 
 
-        protected async Task<NxOperationResult<TKey>> PostForResultAsync<TBody>(string url, TBody body) {
-            var response = await Http.PostAsJsonAsync(url, body);
-
-            if (!response.IsSuccessStatusCode) {
-                if (response.StatusCode == HttpStatusCode.ServiceUnavailable)
-                    return new() { OperationErrorCode = NxOperationErrorCode.HttpError, Message = "サーバーへ接続できません" };
-                try {   // 業務エラーは本文に入っている。読めなければ汎用エラーへ
-                    var err = await response.Content.ReadFromJsonAsync<NxOperationResult<TKey>>();
-                    if (err != null && !err.Success) return err;
-                } catch { }
-                return new() { OperationErrorCode = NxOperationErrorCode.HttpError, Message = $"HTTPエラー: {response.StatusCode}" };
-            }
-            try {
-                return await response.Content.ReadFromJsonAsync<NxOperationResult<TKey>>()
-                       ?? new() { OperationErrorCode = NxOperationErrorCode.Unknown, Message = "結果が返されませんでした" };
-            } catch (Exception ex) {
-                return new() { OperationErrorCode = NxOperationErrorCode.ResponseParseError, Message = $"レスポンス解析エラー: {ex.Message}" };
-            }
-        }
 
         public virtual async Task<NxOperationResult<TKey>> ReNameAsync(string newName) {
             //SyncDataの一時停止
@@ -847,7 +831,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
             // Sync世界線 → API呼び出し
             var url = $"{ApiRoute}/ReName/{DataID}";
 
-            var op = await PostForResultAsync(url, newName);
+            var op = await _http.PostForResultAsync<TKey, string>(url, newName);
             if (!op.Success) return op;
 
             // ★ API 側でエラーならそのまま返す
@@ -878,33 +862,6 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
             };
         }
 
-        //ツリー構造上の親子関係を変更する。子の親IDを更新する。DELETEしないのでFKが壊れない。
-        public virtual async Task<NxOperationResult<TKey>> ChangeParentAsync(TKey newParentId) {
-            using var _pause = await NxSyncControl.For(DBcon).PauseAsync();
-
-            var v = _Validate(OperationType.ChangeParent, newParentId?.ToString());
-            if (!v.Success) return v;
-
-            var op = await PostForResultAsync($"{ApiRoute}/ChangeParent/{DataID}", newParentId);
-            if (!op.Success) return op;
-
-            try {
-                var item = op.SyncItems?.FirstOrDefault(x => EqualityComparer<TKey>.Default.Equals(x.DataId, DataID))
-                                           ?? op.SyncItems?.FirstOrDefault();
-                if (item != null && !string.IsNullOrEmpty(item.Data)) {                
-                    var raw = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object>>(item.Data);
-                    if (raw == null || !await UpdateRawDataToTbl(raw, null))
-                         return new() { OperationErrorCode = NxOperationErrorCode.DbError, Message = "ChangeParentAsync:ローカルDBの更新に失敗しました" };
-
-                } else if (op.RawData is { Count: > 0 }) {
-                    if (!await UpdateRawDataToTbl(op.RawData, null))
-                        return new() { OperationErrorCode = NxOperationErrorCode.DbError, Message = "ChangeParentAsync:ローカルDBの更新に失敗しました" };
-                }
-            } catch (Exception ex) {
-                return new() { OperationErrorCode = NxOperationErrorCode.DbError, Message = $"ChangeParentAsync:ローカルDB更新中に例外: {ex.Message}" };
-            }
-            return new() { RawData = op.RawData, Message = "ChangeParent completed" };
-        }
 
         //何かしらの更新をした時にサーバーから返ってきたメタデータ（primaryTblName）を更新する際に使用する。
         //例えばRenameとか
@@ -1004,7 +961,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
                 if (DataType == NxDataType.Catalog) {
                     var url = $"{ApiRoute}/sync/{DateTime.MinValue:O}?ids={DataID}";
 
-                    var response = await Http.GetAsync(url);
+                    var response = await _http.GetAsync(url);
 
                     if (!response.IsSuccessStatusCode)
                         return null;

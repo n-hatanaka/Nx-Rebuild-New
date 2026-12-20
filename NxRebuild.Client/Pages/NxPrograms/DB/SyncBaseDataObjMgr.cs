@@ -6,7 +6,6 @@ using Dapper;
 using NxRebuild.Client.Pages.Auth;
 using NxRebuild.shared;
 using System.Data;
-using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 
@@ -112,7 +111,7 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
         // =======================================================
         protected virtual TSync CreateSyncWrapper(TBase baseObj) {
             var syncObj = new TSync();
-            syncObj.Http = _http;
+            syncObj._http = _http;
             syncObj.Auth = _auth;
             syncObj._dataObj = baseObj;
             syncObj.SelfObjMgr = this;
@@ -642,10 +641,10 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
         public virtual async Task<NxOperationResult<TKey>> ChangeParentAsync(
                 IEnumerable<TKey> dataIDs, TKey newParentId, IDbTransaction tran = null) {
             using var _pause = await NxSyncControl.For(DBcon).PauseAsync();
-
-            var cmd = new ChangeParentCommand<TKey> { DataIds = dataIDs.ToList(), NewParentId = newParentId };
+            var ids = dataIDs.ToList();
+            var cmd = new ChangeParentCommand<TKey> { DataIds = ids, NewParentId = newParentId };
             var op = await _http.PostForResultAsync<TKey, ChangeParentCommand<TKey>>($"{ApiRoute}/ChangeParent", cmd);
-            if (!op.Success) return op;                      // 全件失敗・通信エラー（Delete と同じ扱い）
+            if (!op.Success) { op.FailedIds = ids; return op; }               // 全件失敗・通信エラー（Delete と同じ扱い）
 
             var failed = new List<TKey>(op.FailedIds ?? new());
 
@@ -674,24 +673,17 @@ namespace NxRebuild.Client.Pages.NxPrograms.DB {
             //SyncDataの一時停止
             using var _pause = await NxSyncControl.For(DBcon).PauseAsync();
 
-            var url = $"{ApiRoute}/Delete";
+            var ids = dataIDs.ToList();                      // 複数回列挙するので確定させる
 
-            HttpResponseMessage response;
+            var op = await _http.PostForResultAsync<TKey, IEnumerable<TKey>>($"{ApiRoute}/Delete", ids);
+            if (!op.Success) {
+                op.FailedIds = ids;                          // 失敗時は全件を失敗扱いで返す（UI が FailedIds を見るため）
+                return op;
+            }
 
-            //NetworkErrorHandler導入
-            var op = await _http.PostForResultAsync<TKey, IEnumerable<TKey>>($"{ApiRoute}/Delete", dataIDs);
-            if (!op.Success) return op;                      // 全件失敗・通信エラー（Delete と同じ扱い）
-
-
-
-            // ★ API 側で失敗している場合はローカル削除は行わない
-
-            // ★ 成功したIDだけローカルオブジェクト削除
             var failedLst = op.FailedIds ?? new List<TKey>();
+            var successIds = ids.Where(id => !failedLst.Contains(id)).ToList();
 
-            var successIds = dataIDs
-                .Where(id => !failedLst.Contains(id))
-                .ToList();
 
             foreach (var id in successIds) {
                 try {
