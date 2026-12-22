@@ -16,6 +16,12 @@ Table structures are designed in accordance with the schema conventions defined 
 
 While traditional web development typically divides work horizontally by technical layer, this architecture is designed so that implementation can be completed per entity-CRUD unit—much like building a small, independent application. A small team, or even a single engineer, can implement an entire entity end-to-end.
 
+**Note: Aligning Organizational Structure with System Design (Inverse Conway Maneuver) & Expanding Engineer Scope**
+While dividing roles by technical layers (DB, API, Frontend)—a common practice in large-scale development—leverages deep specialization, cross-layer coordination overhead can become a bottleneck in smaller teams or fast-changing environments. By encapsulating the system structure as entity-based vertical slices, this architecture naturally facilitates the **Inverse Conway Maneuver—guiding the formation of small, autonomous teams from the ideal architectural structure**.
+
+Furthermore, because complex infrastructure concerns such as communication control, pessimistic locking, and type conversion are hidden within the core layer, individual engineers can **seamlessly expand their scope across layers (DB, API, and UI) by leveraging their existing skill sets, with minimal learning curve or tech-stack updates**.
+
+
 ### Role Structure and Ownership Within a Module
 
 | Layer / Module Unit | Components & Tech Stack | Ownership Style |
