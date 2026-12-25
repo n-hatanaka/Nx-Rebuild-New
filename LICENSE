@@ -1,167 +1,253 @@
 Nexus Transformation License 1.0 (Non-Commercial & Commercial Dual License)
 Copyright (c) 2026 Akino (n-hatanaka)
 
-This software (“Nexus UI–DB Transformation Architecture”, hereafter “Nx Architecture”) is
-licensed for free use, reproduction, modification, and redistribution solely for individual
-developers and non-commercial purposes.
+This software (Nexus Architecture, hereinafter referred to as the "Nexus Architecture")
+is licensed to individual developers and for non-commercial purposes only, permitting
+the free use, copying, modification, and redistribution under the terms below.
 
 ----------------------------------------------------------------------
-1. Non-Commercial Use (Individuals / Organizations)
+1. Non-Commercial Use (Individuals and Organizations)
 ----------------------------------------------------------------------
-Nx Architecture may be used free of charge under the following conditions:
+Provided that no monetary compensation is involved and the use does not directly or
+indirectly constitute commercial or business activity, the following uses are permitted
+free of charge:
 
-- Non-commercial use by individual developers (personal use, learning, free/open-source releases, etc.)
-- Use for non-commercial purposes
-- Use for academic research or educational purposes
-- Use in non-commercial OSS projects
+- Individual learning, evaluation, portfolio display, and free public release
+- Academic research and educational purposes
+- Incorporation into non-commercial projects (e.g., open-source or free public releases)
 
-※ Even individual developers are considered “commercial users” when providing paid
-   services or products, or when applying this architecture in commissioned work,
-   contract development, or paid engagements for corporations or organizations.
-
-----------------------------------------------------------------------
-2. Evaluation and Proof-of-Concept (PoC)
-----------------------------------------------------------------------
-Evaluation or PoC use of Nx Architecture by corporations or organizations is permitted
-as non-commercial under the following conditions:
-
-- Evaluation period is limited to 30 days
-- Use in production environments is prohibited
-- Use as part of any commercial activity is prohibited
-- Continued use beyond the evaluation period requires a commercial license
-
-※ Individual developers may evaluate without time restrictions.
+Note: Even for individuals or independent developers, applying this architecture to
+the provision of paid services or products, contracted development, commissioned work,
+or business/operational activities constitutes "Commercial Use."
 
 ----------------------------------------------------------------------
-3. Commercial Use (Corporations / Sole Proprietors / Individuals)
+2. Evaluation and Proof of Concept (PoC)
 ----------------------------------------------------------------------
-The following activities constitute commercial use and require either a separate
-commercial license or enrollment in the designated GitHub Sponsors program:
+Evaluation and verification of the Nexus Architecture by corporations or business
+entities are permitted as non-commercial use under the following conditions:
 
-- Use in production environments
-- Integration into SaaS / ASP / cloud services
-- Use of Nx Architecture in paid services or products
-- Building commercial systems using the Divergence Oscillation Model
-- Commercial implementations using Nx Architecture
-- PoC or evaluation exceeding 30 days
-- Commercial implementations using Nx Architecture specifications or abstract models
-- Use by corporations, for-profit entities, or individuals for business activities,
-  revenue-generating purposes, or business operations (including internal tools and
-  internal workflow systems)
+- The evaluation/verification period must not exceed 30 days
+- Deployment to and use in production environments are prohibited
+- Use as part of any commercial purpose is prohibited
+- Continued use beyond the 30-day period requires a commercial license agreement
 
-[Author Obligations]
-The Author provides the following assurances to the Licensee:
+Note: Individual developers may evaluate and verify the software without time limitation.
 
-- The Author will not unilaterally terminate any commercial use agreement.
-- During the contract period, the Author guarantees the Licensee’s commercial usage rights.
-- During the contract period, the Author will not introduce changes that materially hinder the Licensee’s business operations.
-- The Author will act in good faith in all contractual relations with the Licensee.
+----------------------------------------------------------------------
+3. Commercial Use (Corporations, Business Entities, Sole Proprietors, Individuals)
+----------------------------------------------------------------------
+The following activities are deemed Commercial Use and require a separate commercial
+license agreement or enrollment in the designated GitHub Sponsors tier:
 
-These obligations apply only during the term of a commercial use agreement or an active GitHub Sponsors subscription.
+- Use involving deployment or redeployment to a production environment
+- Incorporation into SaaS, ASP, or cloud services
+- Provision of paid services or products utilizing the Nexus Architecture
+- Commercial implementation using the Nexus Architecture (including porting or
+  re-implementation in either compiled or interpreted languages)
+- Proof of Concept (PoC) or verification exceeding the 30-day evaluation period
+- Use by corporations, business entities, sole proprietors, or individuals for business
+  activities or internal operations
+- Copying, reproducing, adapting, or publishing (in books, paid articles, training
+  materials, etc.) or commercially distributing the software's code, design
+  descriptions, documentation, diagrams, specifications, or sample implementations
 
-[Commercial Usage Rights (Sponsors / Individual Contracts)]
-- Commercial usage rights are granted only during active sponsorship or during the
-  effective period of an individual commercial license agreement.
-- Upon cancellation of sponsorship or expiration of the contract, all commercial usage
-  rights immediately terminate.
-- Derivative works created during the sponsorship or contract period may not continue
-  to be used commercially after termination.
-- Continued commercial use requires renewed sponsorship or a new commercial license.
+[License Applicability Summary]
+
+| Usage Type / Role | Build / Deployment | License Agreement | Notes |
+| :--- | :--- | :--- | :--- |
+| Entities performing development, modification, or maintenance | Yes | Required | 1 license per independent legal entity |
+| Contractors / Subcontractors (incl. offshore & partner firms) | Yes | Required (Bronze eligible) | Not required if already licensed |
+| Recipients of derivatives / Client firms (self-build / deploy) | Yes | Required (Bronze eligible) | Not required if already licensed |
+| End users (UI operation only) | No | Not required | Mere system usage is excluded |
+| Operations / Monitoring only (infra management, restarts, etc.) | No | Not required | Excluded if no code changes, builds, or deployments occur |
+
+[Commercial License Units and Operational Principles]
+1. License Unit
+   One license is granted per independent legal entity (one corporation, one business
+   entity, or one sole proprietor engaging in commercial use). This corresponds to the
+   registered corporate number in Japan, or the equivalent legal registration unit in
+   other jurisdictions.
+
+2. License Tiers
+   Commercial licenses are structured into higher tiers (Tier A / B, etc.) and an
+   entry tier (Tier C / Bronze: JPY 5,000 per month).
+
+3. Definition of "Use" and Maintenance Development
+   For the purposes of this License, "Use" refers to any code usage—regardless of
+   whether the language is compiled or interpreted, and regardless of whether it occurs
+   locally, via CI/CD pipelines, or by any other means—that involves compilation
+   (building), packaging, script deployment/redeployment, or reflection into production
+   or equivalent environments (including development, modification, and maintenance
+   development). Entities engaged solely in UI operation as end users, or solely in
+   operational duties such as server restarts and infrastructure monitoring without
+   these activities, are generally excluded from the license requirement.
+
+4. Outsourcing and Subcontracting
+   When commissioning external corporations or business entities (including offshore
+   bases and partner companies) to perform code usage involving builds or deployments
+   through outsourcing or subcontracting, such external entities must also enter into
+   this license agreement (including the Bronze tier). However, if the external entity
+   already holds a valid license, no additional license is required pursuant to Section 1.
+   Mere subleasing, transfer, or redistribution is prohibited.
+
+5. Ownership of Derivatives and Distribution Restrictions
+   Rights to modifications and derivative works created based on this software belong to
+   the creating entity. However, such rights are limited to the scope of use granted
+   under this license agreement. When distributing or providing derivative works, any
+   receiving entity (including clients) that performs usage involving builds (including
+   CI/CD) or deployments must also enter into a separate license agreement, unless that
+   entity already holds a valid license pursuant to Section 1.
+   When modifying or distributing the software, the original copyright notice and this
+   license text must be retained, and any modifications made must be clearly stated.
+
+6. Distribution Format and Good Faith Obligation
+   Because this software is provided in source code form, compliance with the scope and
+   conditions of use relies on the licensee's diligent management and mutual trust.
+
+7. Handling of Payment Failures and Delays
+   If a payment disruption occurs due to credit card errors or unforeseen circumstances,
+   the licensee shall promptly notify the licensor without waiting for a reminder. Upon
+   notification, both parties will consult in good faith to arrange a grace period or
+   other reasonable remedies.
+
+8. Consultation
+   In the event of any ambiguity regarding the interpretation of these terms or changes
+   in usage forms, both parties shall promptly contact and consult with each other in
+   good faith to resolve the matter.
+
+[Obligations of the Author]
+The author guarantees the following to licensees:
+
+- The author will not unilaterally terminate an active commercial license agreement.
+- The author will continuously guarantee the licensee's commercial right to use the
+  software for the duration of the contract period.
+- The author will not make changes that interfere with the licensee's business
+  operations during the contract period.
+- The author will act in good faith in all contractual relationships with the licensee.
+
+These obligations apply strictly during the active commercial contract period or
+GitHub Sponsors enrollment period.
+
+[Time-Limited Nature of Commercial Rights (Sponsors & Individual Contracts)]
+- Commercial usage rights for the applicable system are granted on a temporary basis
+  solely during the active GitHub Sponsors enrollment period or individual commercial
+  contract period.
+- Upon cancellation of sponsorship or expiration of the contract, the right to perform
+  new builds, modifications, deployments, or redeployments (i.e., "Use" under this
+  License) shall immediately terminate.
+- Even for previously created derivative works, no new builds, modifications,
+  redeployments, or redistributions may be performed after the sponsorship or contract
+  period ends. (Continued operation of systems lawfully deployed during the active
+  period is not restricted.)
+- Continued development, maintenance, or redeployment requires re-enrolling in GitHub
+  Sponsors or executing a new individual commercial license agreement.
 
 [GitHub Sponsors (For Commercial Use)]
-Tier A (Gold Sponsor) — ¥50,000 / month
-- Full exemption from commercial licensing
-- Large logo displayed at the top of the README
-- Priority technical support via email
-- Listed as an official Nx partner
+Tier A (Gold Sponsor) — JPY 50,000 / month
+- Grant of commercial usage rights
+- Logo placement at the top of the README (Large)
+- Priority technical consultation via email
+- Listed as a Nexus Official Partner
 
-Tier B (Silver Sponsor) — ¥20,000 / month
-- Commercial licensing exemption
-- Medium logo displayed in the README
-- Standard technical support via email
+Tier B (Silver Sponsor) — JPY 20,000 / month
+- Grant of commercial usage rights
+- Logo placement in the README (Medium)
+- Standard technical consultation via email
 
-Tier C (Bronze Sponsor) — ¥5,000 / month
-- Commercial licensing exemption
-- Small logo displayed in the README
+Tier C (Bronze Sponsor) — JPY 5,000 / month
+- Grant of commercial usage rights
+- Logo placement in the README (Small)
 
 [Individual Commercial License Agreements]
-Separate contracts will be established depending on corporate scale and usage type.
+Separate agreements may be executed according to organizational size and usage type.
+Corporations or business entities requiring invoicing, quotations, internal approval
+documentation, or executed bilateral contracts should inquire regarding an Individual
+Commercial License Agreement.
 
 ----------------------------------------------------------------------
-4. Specifications and Abstract Models
+4. Treatment of Specifications, Abstract Models, and Expressive Works
 ----------------------------------------------------------------------
-The specifications, documentation, sample code, architectural descriptions, and
-descriptions of the Divergence Oscillation Model of Nx Architecture are covered under
-this license.
+This License does not claim rights over abstract ideas, structural concepts, or
+algorithms themselves.
 
-This license does not claim rights over abstract ideas, structural concepts, or
-algorithms themselves, but governs the use of documents, descriptions, implementations,
-and derivative works that express them.
+However, the specifications, documentation, diagrams, sample code, design descriptions,
+and expressive materials describing the Divergence Oscillation Model of the Nexus
+Architecture are subject to this License.
 
-- Specification review, analysis, and academic research are permitted as non-commercial use.
-- Standardization by organizations (ISO / W3C / IETF, etc.) is permitted as non-commercial use.
-
-However, building commercial systems or products by directly using or appropriating
-the code, architectural descriptions, or specifications of this software is subject to
-the commercial-use provisions of Section 3.
-
-[Restrictions on Reproduction and Adaptation]
-Those who use the source code, architectural materials, documentation, specifications,
-or sample implementations of this software must not reproduce, modify, adapt, or
-redistribute them beyond the scope permitted by this license.
+- Reference, analysis, and academic research of the specifications are permitted freely
+  as non-commercial use.
+- Reference and proposals for public or industry standardization activities and open
+  specification development are also permitted as non-commercial use.
+- However, directly using, repurposing, reproducing, or adapting this software's code,
+  design descriptions, documentation, diagrams, or sample implementations to create
+  commercial systems, products, books, or training materials is subject to the
+  commercial use provisions in Section 3.
 
 ----------------------------------------------------------------------
-5. Prohibited Actions
+5. Prohibited Acts
 ----------------------------------------------------------------------
-The following actions are prohibited:
+The following acts are prohibited:
 
-- Misrepresenting commercial use as non-commercial or evaluation use
-- Reproducing, appropriating, or adapting the code, documentation, or architectural
-  descriptions of this software without authorization to provide or redistribute
-  commercial products or services
-- Using the name or brand of Nx Architecture as a commercial product or service name
-  without authorization
-- Creating redistributions or derivatives intended to circumvent license conditions
+- Misrepresenting commercial use of the Nexus Architecture as non-commercial or
+  evaluation use
+- Unauthorized copying, repurposing, or adaptation of this software's code,
+  documentation, diagrams, or design descriptions to provide or redistribute them as
+  commercial products, services, or publications
+- Unauthorized use of the Nexus Architecture name or brand as the name of a commercial
+  product or service
+- Creating derivative works or redistributions for the purpose of circumventing the
+  conditions of this License
 
 ----------------------------------------------------------------------
 6. Disclaimer
 ----------------------------------------------------------------------
-Nx Architecture is provided “as is”.
-The author assumes no responsibility for any damages arising from its use.
+The Nexus Architecture is provided "AS IS." The author shall not be liable for any
+damages arising out of or in connection with the use of the Nexus Architecture.
+Third-party libraries and dependencies are governed by their respective licenses.
 
 ----------------------------------------------------------------------
-7. Additional Notice (Non-binding Request)
+7. Governing Law and Jurisdiction
 ----------------------------------------------------------------------
-Nx Architecture, its abstract model (Divergence Oscillation Model), and the structures
-that enable UI abstraction—BaseDataObj, BaseDataObjMgr, Sync wrapper classes, and the
-interface structures that homomorphically unify them—are the result of long-term
-technical exploration and research by the author.
-
-These concepts may not be fully protected under copyright law; however, respect for the
-intent and philosophy behind Nx Architecture is sincerely appreciated.
-
-The following elements are particularly important for understanding the design philosophy
-of Nx Architecture:
-
-- Divergence Oscillation Model
-- UI abstraction structure via BaseDataObj / BaseDataObjMgr / Sync wrappers
-- Continuity of abstract layers achieved through homomorphic interface structures
-
-These features possess high technical uniqueness, and if similar structures appear in
-other systems, the influence of Nx Architecture may be naturally recognized within the
-developer community.
-
-This notice is not legally binding, but it expresses the hope that the philosophy of
-Nx Architecture will be shared and that a healthy technical culture will continue.
+This License shall be governed by and construed in accordance with the laws of Japan.
+Any dispute arising out of or in connection with this License shall be subject to the
+exclusive jurisdiction of the Tokyo District Court in the first instance.
 
 ----------------------------------------------------------------------
-8. Notice of Public Disclosure (Defensive Publication)
+8. Additional Notice (Non-Binding Request)
 ----------------------------------------------------------------------
-This architecture and its abstract models (including the Divergence Oscillation Model and
-the structural groups based on BaseDataObj / BaseDataObjMgr) are publicly disclosed
-technologies as evidenced by the commit history and publication timestamps of this
-repository.
+The Nexus Architecture, its abstract Divergence Oscillation Model, the class groups
+supporting UI abstraction, synchronization, and branching, and the interface structures
+that render them homomorphic are the result of years of technical exploration and
+research by the author.
 
-This repository and its commit history are published to establish prior art for the
-technologies described herein, and this public record may be referenced as prior art
-with respect to future intellectual property claims.
+While these concepts are not necessarily protected under copyright law, the author
+kindly asks that you respect the intent and philosophy invested in the development of
+the Nexus Architecture.
+
+In particular, the following elements hold an important place in understanding the
+design philosophy of the Nexus Architecture:
+
+- The Divergence Oscillation Model
+- The abstraction structure formed by base classes, manager classes, and sync wrapper
+  classes
+- The continuity of abstraction layers realized by the interfaces rendering these
+  elements homomorphic
+
+These elements possess high technical originality, and if similar structures are
+employed in other systems, the influence of the Nexus Architecture may naturally be
+recognized within the engineering community.
+
+While this notice does not carry legal binding force, the author hopes that mutual
+respect among developers will continue in order to share the philosophy of the Nexus
+Architecture and foster a healthy technical culture.
+
+----------------------------------------------------------------------
+9. Notice of Public Disclosure (Prior Art)
+----------------------------------------------------------------------
+This architecture and its abstract models (the Divergence Oscillation Model and its
+associated class groups and components) are publicly disclosed technologies as of the
+commit history and publication date of this repository. This repository and its commit
+history are published as Prior Art regarding this technology.
+
+Accordingly, this public record may be referenced as prior art documentation in
+connection with any future intellectual property claims relating to this technology.
